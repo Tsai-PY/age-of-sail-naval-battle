@@ -1,11 +1,11 @@
-const CACHE_NAME = 'blocksail-duel-v1';
+const CACHE_NAME = 'blocksail-duel-v2';
 const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/apple-touch-icon-180.png',
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/apple-touch-icon-180.png',
 ];
 
 self.addEventListener('install', (event) => {

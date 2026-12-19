@@ -2,8 +2,8 @@
   "name": "風帆海戰模擬器 — Blocksail Duel",
   "short_name": "風帆海戰",
   "description": "帆船時代 3D 海戰模擬對戰：掌握風向、洋流、船帆配平與舷側火砲對決。",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#071e30",
@@ -11,19 +11,19 @@
   "lang": "zh-Hant",
   "icons": [
     {
-      "src": "/icons/icon-192.png",
+      "src": "./icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-512.png",
+      "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/icon-maskable-512.png",
+      "src": "./icons/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
