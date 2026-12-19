@@ -826,9 +826,9 @@ export class VoxelShip {
       const geo = new THREE.RingGeometry(10, CANNON_RANGE, 28, 1, centerAngle - arcRad, arcRad * 2);
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: 0xf472b6,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.2,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
@@ -894,31 +894,31 @@ export class VoxelShip {
       this.mastFlagMesh.rotation.y = flagAngle + flutter;
     }
 
-    // Update aiming arc colors for player
+    // Update aiming arc colors for player (Pink broadside sector)
     if (this.portArcMesh) {
       const mat = this.portArcMesh.material as THREE.MeshBasicMaterial;
       if (this.portReloadTimer > 0) {
-        mat.color.setHex(0xf59e0b);
-        mat.opacity = 0.08;
+        mat.color.setHex(0xf9a8d4);
+        mat.opacity = 0.1;
       } else if (this.portInRange) {
-        mat.color.setHex(0x22c55e);
-        mat.opacity = 0.24;
+        mat.color.setHex(0xff3b9a);
+        mat.opacity = 0.36;
       } else {
-        mat.color.setHex(0x38bdf8);
-        mat.opacity = 0.13;
+        mat.color.setHex(0xf472b6);
+        mat.opacity = 0.2;
       }
     }
     if (this.stbdArcMesh) {
       const mat = this.stbdArcMesh.material as THREE.MeshBasicMaterial;
       if (this.starboardReloadTimer > 0) {
-        mat.color.setHex(0xf59e0b);
-        mat.opacity = 0.08;
+        mat.color.setHex(0xf9a8d4);
+        mat.opacity = 0.1;
       } else if (this.starboardInRange) {
-        mat.color.setHex(0x22c55e);
-        mat.opacity = 0.24;
+        mat.color.setHex(0xff3b9a);
+        mat.opacity = 0.36;
       } else {
-        mat.color.setHex(0x38bdf8);
-        mat.opacity = 0.13;
+        mat.color.setHex(0xf472b6);
+        mat.opacity = 0.2;
       }
     }
   }
