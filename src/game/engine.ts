@@ -112,7 +112,7 @@ export class NavalBattleEngine {
   private roundBallMat = new THREE.MeshStandardMaterial({ color: 0x181a1f, metalness: 0.7, roughness: 0.4 });
   private smokeGeo = new THREE.SphereGeometry(0.65, 7, 7);
   private splashGeo = new THREE.SphereGeometry(0.55, 7, 7);
-  private woodGeo = new THREE.BoxGeometry(0.58, 0.58, 0.58);
+  private woodGeo = new THREE.BoxGeometry(0.36, 0.36, 0.36);
   private splinterGeo = new THREE.BoxGeometry(0.14, 0.08, 0.96);
   private sparkGeo = new THREE.BoxGeometry(0.11, 0.11, 0.72);
   private ringGeo = new THREE.RingGeometry(0.45, 0.92, 18);
@@ -235,15 +235,16 @@ export class NavalBattleEngine {
 
     this.player = new VoxelShip(
       'player',
-      '皇家護衛艦・無畏號',
+      '皇家雙桅艦・無畏號',
       {
-        hullDark: 0x422a1a,
-        hullMid: 0x6e472b,
-        hullLight: 0xb88b58,
-        trimStripe: 0xe6b84c,
-        sailPrimary: 0xf4f0e4,
-        sailAccent: 0xe8e2d0,
-        flagColor: 0x1d6fe8,
+        hullDark: 0x262a26,
+        hullMid: 0x333832,
+        hullLight: 0xb68b5a,
+        trimStripe: 0xeab308,
+        bowAccent: 0x455073,
+        sailPrimary: 0xf7f5ef,
+        sailAccent: 0xeeebe1,
+        flagColor: 0xf8fafc,
       },
       -52,
       26,
@@ -252,15 +253,16 @@ export class NavalBattleEngine {
 
     this.enemy = new VoxelShip(
       'enemy',
-      '海盜巡防艦・復仇號',
+      '海盜雙桅艦・復仇號',
       {
-        hullDark: 0x261a16,
-        hullMid: 0x4a251f,
-        hullLight: 0x8f6647,
-        trimStripe: 0xc92a2a,
-        sailPrimary: 0xece3d5,
-        sailAccent: 0xb82929,
-        flagColor: 0xd92626,
+        hullDark: 0x241a18,
+        hullMid: 0x3a2420,
+        hullLight: 0x9c7048,
+        trimStripe: 0xd97706,
+        bowAccent: 0x8f1d1d,
+        sailPrimary: 0xefe6d8,
+        sailAccent: 0xc83737,
+        flagColor: 0x18181b,
       },
       56,
       -34,
@@ -1083,10 +1085,10 @@ export class NavalBattleEngine {
           localPt.y > -1.2 &&
           localPt.y < 4.0;
         const hitSails =
-          Math.abs(localPt.x) < 4.2 &&
-          Math.abs(localPt.z) < 7.2 &&
-          localPt.y >= 4.0 &&
-          localPt.y < 15.0;
+          Math.abs(localPt.x) < 4.5 &&
+          Math.abs(localPt.z) < 9.5 &&
+          localPt.y >= 3.2 &&
+          localPt.y < 19.5;
 
         if (hitHull || hitSails) {
           if (p.owner === 'player') this.playerHits++;
