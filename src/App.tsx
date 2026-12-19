@@ -1,0 +1,573 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Anchor,
+  Camera,
+  Compass,
+  Crosshair,
+  Flame,
+  RotateCcw,
+  Settings2,
+  Shield,
+  Volume2,
+  VolumeX,
+  Waves,
+  Wind,
+} from 'lucide-react';
+import { NavalBattleEngine } from './game/engine';
+import {
+  Difficulty,
+  HudSnapshot,
+  SEA_STATE_PRESETS,
+  SeaStateId,
+} from './game/types';
+
+function NauticalCompassRose({
+  headingDeg,
+  windDirDeg,
+  currentDirDeg,
+}: {
+  headingDeg: number;
+  windDirDeg: number;
+  currentDirDeg: number;
+}) {
+  return (
+    <svg width="78" height="78" viewBox="0 0 100 100" aria-label="羅盤與風向洋流儀">
+      <circle
+        cx="50"
+        cy="50"
+        r="46"
+        fill="rgba(5, 20, 34, 0.85)"
+        stroke="rgba(240, 201, 110, 0.55)"
+        strokeWidth="2"
+      />
+      <circle cx="50" cy="50" r="34" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+      <text x="50" y="15" textAnchor="middle" fill="#f0c96e" fontSize="11" fontWeight="800">
+        N
+      </text>
+      <text x="88" y="54" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
+        E
+      </text>
+      <text x="50" y="93" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
+        S
+      </text>
+      <text x="12" y="54" textAnchor="middle" fill="#94a3b8" fontSize="10" fontWeight="700">
+        W
+      </text>
+
+      {/* Ocean Current Arrow (Teal) */}
+      <g transform={`rotate(${currentDirDeg} 50 50)`}>
+        <line x1="50" y1="74" x2="50" y2="24" stroke="#2dd4bf" strokeWidth="2.5" strokeDasharray="4 3" />
+        <polygon points="50,16 44,27 56,27" fill="#2dd4bf" />
+      </g>
+
+      {/* True Wind Arrow (Sky Cyan) */}
+      <g transform={`rotate(${windDirDeg} 50 50)`}>
+        <line x1="50" y1="78" x2="50" y2="22" stroke="#38bdf8" strokeWidth="3.2" />
+        <polygon points="50,13 43,26 57,26" fill="#38bdf8" />
+      </g>
+
+      {/* Ship Heading Silhouette (Gold) */}
+      <g transform={`rotate(${headingDeg} 50 50)`}>
+        <polygon points="50,27 57,56 50,66 43,56" fill="#f0c96e" stroke="#0b1e2e" strokeWidth="1.5" />
+      </g>
+    </svg>
+  );
+}
+
+const SAIL_STEPS = [
+  { label: '收帆', val: 0 },
+  { label: '戰帆', val: 0.33 },
+  { label: '半帆', val: 0.66 },
+  { label: '滿帆', val: 1.0 },
+];
+
+const DIFFICULTY_OPTIONS: { id: Difficulty; label: string; desc: string }[] = [
+  { id: 'novice', label: '見習水手', desc: '敵艦節奏較慢' },
+  { id: 'veteran', label: '資深船長', desc: '標準戰術對決' },
+  { id: 'admiral', label: '傳奇提督', desc: '善用搶風與鏈彈' },
+];
+
+export default function App() {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<NavalBattleEngine | null>(null);
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [seaState, setSeaState] = useState<SeaStateId>('tradeWinds');
+  const [difficulty, setDifficulty] = useState<Difficulty>('veteran');
+  const [muted, setMuted] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hostRef.current) return;
+    const engine = new NavalBattleEngine(hostRef.current, (snapshot) => {
+      setHud(snapshot);
+    });
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const handleStart = () => {
+    setShowSettings(false);
+    engineRef.current?.startBattle(seaState, difficulty);
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    engineRef.current?.audio.setMuted(next);
+  };
+
+  const handleSeaStateChange = (id: SeaStateId) => {
+    setSeaState(id);
+    engineRef.current?.setSeaState(id);
+  };
+
+  const handleDifficultyChange = (d: Difficulty) => {
+    setDifficulty(d);
+    engineRef.current?.setDifficulty(d);
+  };
+
+  const effClass =
+    !hud
+      ? 'sail-badge-mid'
+      : hud.player.windEfficiency < 0.25
+        ? 'sail-badge-warn'
+        : hud.player.windEfficiency >= 0.8
+          ? 'sail-badge-good'
+          : 'sail-badge-mid';
+
+  const accuracy =
+    hud && hud.playerShotsFired > 0
+      ? Math.round((hud.playerHits / hud.playerShotsFired) * 100)
+      : 0;
+
+  return (
+    <div className="app-shell">
+      <div ref={hostRef} className="canvas-host" />
+
+      {isOffline && <div className="offline-banner">離線模式 — 本地海戰模擬運作中</div>}
+
+      {hud && (
+        <div className="hud-layer">
+          {/* TOP BAR */}
+          <div className="hud-top">
+            {/* Ship Telemetry */}
+            <div className="glass-panel ships-status">
+              <div className="ship-card">
+                <div className="ship-header">
+                  <span className="ship-tag-player">{hud.player.name}</span>
+                  <span>
+                    {hud.player.hullHp}% · {hud.player.blocksIntact}塊
+                  </span>
+                </div>
+                <div className="stat-row">
+                  <span>船體</span>
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill bar-hull-player"
+                      style={{ width: `${hud.player.hullHp}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="stat-row">
+                  <span>風帆</span>
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill bar-sail"
+                      style={{ width: `${hud.player.sailHp}%` }}
+                    />
+                  </div>
+                </div>
+                {hud.player.flooding > 0 && (
+                  <div className="stat-row">
+                    <span>進水</span>
+                    <div className="bar-track">
+                      <div
+                        className="bar-fill bar-flood"
+                        style={{ width: `${hud.player.flooding}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="ship-card" style={{ marginTop: 4 }}>
+                <div className="ship-header">
+                  <span className="ship-tag-enemy">{hud.enemy.name}</span>
+                  <span>
+                    {hud.enemy.hullHp}% · {hud.enemy.blocksIntact}塊
+                  </span>
+                </div>
+                <div className="stat-row">
+                  <span>船體</span>
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill bar-hull-enemy"
+                      style={{ width: `${hud.enemy.hullHp}%` }}
+                    />
+                  </div>
+                </div>
+                <div className="stat-row">
+                  <span>風帆</span>
+                  <div className="bar-track">
+                    <div
+                      className="bar-fill bar-sail"
+                      style={{ width: `${hud.enemy.sailHp}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="meta-strip">
+                <span>距離 {hud.distanceMeters}m</span>
+                <span>對地航速 {hud.player.speedKnots} 節</span>
+              </div>
+            </div>
+
+            {/* Compass & Quick Actions */}
+            <div className="hud-top-right">
+              <div className="top-actions">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="切換視角"
+                  title="切換視角 (C)"
+                  onClick={() => engineRef.current?.cycleCameraMode()}
+                >
+                  <Camera size={20} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="靜音切換"
+                  title="靜音切換"
+                  onClick={toggleMute}
+                >
+                  {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="海象與難度設定"
+                  title="海象與難度設定"
+                  onClick={() => setShowSettings((v) => !v)}
+                >
+                  <Settings2 size={20} />
+                </button>
+              </div>
+
+              <div className="glass-panel compass-panel">
+                <NauticalCompassRose
+                  headingDeg={hud.player.headingDeg}
+                  windDirDeg={hud.windDirDeg}
+                  currentDirDeg={hud.currentDirDeg}
+                />
+                <div className="compass-metrics">
+                  <div className="metric-line">
+                    <span className="metric-label">
+                      <Wind size={13} color="#38bdf8" />
+                      風速
+                    </span>
+                    <span className="metric-val" style={{ color: '#7dd3fc' }}>
+                      {hud.windSpeedKnots} kt
+                    </span>
+                  </div>
+                  <div className="metric-line">
+                    <span className="metric-label">
+                      <Waves size={13} color="#2dd4bf" />
+                      洋流
+                    </span>
+                    <span className="metric-val" style={{ color: '#5eead4' }}>
+                      {hud.currentSpeedKnots} kt
+                    </span>
+                  </div>
+                  <div className="metric-line">
+                    <span className="metric-label">
+                      <Compass size={13} color="#f0c96e" />
+                      航向
+                    </span>
+                    <span className="metric-val">{hud.player.headingDeg}°</span>
+                  </div>
+                  <div className={`sail-badge ${effClass}`}>
+                    {hud.player.pointOfSail} {Math.max(0, Math.round(hud.player.windEfficiency * 100))}%
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* CENTER COMBAT EVENTS */}
+          <div className="event-feed">
+            {hud.events.slice(0, 2).map((ev) => (
+              <div
+                key={ev.id}
+                className={`event-pill ${
+                  ev.tone === 'hit'
+                    ? 'event-pill-hit'
+                    : ev.tone === 'danger'
+                      ? 'event-pill-danger'
+                      : ''
+                }`}
+              >
+                {ev.text}
+              </div>
+            ))}
+          </div>
+
+          {/* BOTTOM CONTROLS (Desktop + iPhone/iPad Touch) */}
+          {hud.phase === 'playing' && (
+            <div className="hud-bottom">
+              {/* Left: Helm & Sails */}
+              <div className="glass-panel helm-panel">
+                <div className="control-row">
+                  {SAIL_STEPS.map((step) => (
+                    <button
+                      key={step.label}
+                      type="button"
+                      className={`nautical-btn ${
+                        Math.abs(hud.player.sailLevel - step.val) < 0.12 ? 'active' : ''
+                      }`}
+                      onClick={() => engineRef.current?.setSailLevel(step.val)}
+                    >
+                      <span>{step.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="rudder-indicator" aria-label="船舵角度">
+                  <div
+                    className="rudder-thumb"
+                    style={{ left: `${41 + hud.player.rudder * 41}%` }}
+                  />
+                </div>
+
+                <div className="control-row">
+                  <button
+                    type="button"
+                    className="nautical-btn"
+                    style={{ flex: 1 }}
+                    onPointerDown={() => engineRef.current?.setTouchRudder(-1)}
+                    onPointerUp={() => engineRef.current?.setTouchRudder(0)}
+                    onPointerLeave={() => engineRef.current?.setTouchRudder(0)}
+                    onPointerCancel={() => engineRef.current?.setTouchRudder(0)}
+                  >
+                    <span>◀ 左舵 (A)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nautical-btn"
+                    style={{ flex: 1 }}
+                    onPointerDown={() => engineRef.current?.setTouchRudder(1)}
+                    onPointerUp={() => engineRef.current?.setTouchRudder(0)}
+                    onPointerLeave={() => engineRef.current?.setTouchRudder(0)}
+                    onPointerCancel={() => engineRef.current?.setTouchRudder(0)}
+                  >
+                    <span>右舵 (D) ▶</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Right: Broadside Cannons & Ammo */}
+              <div className="glass-panel weapons-panel">
+                <div className="control-row">
+                  <button
+                    type="button"
+                    className={`nautical-btn ${hud.ammo === 'round' ? 'active' : ''}`}
+                    style={{ flex: 1 }}
+                    onClick={() => engineRef.current?.setAmmo('round')}
+                  >
+                    <span>實心鐵彈</span>
+                    <span className="sub-hint">破船體 (1)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`nautical-btn ${hud.ammo === 'chain' ? 'active' : ''}`}
+                    style={{ flex: 1 }}
+                    onClick={() => engineRef.current?.setAmmo('chain')}
+                  >
+                    <span>雙球鏈彈</span>
+                    <span className="sub-hint">撕風帆 (2)</span>
+                  </button>
+                </div>
+
+                <div className="control-row">
+                  <button
+                    type="button"
+                    className={`nautical-btn fire-btn ${
+                      hud.player.portReload < 1
+                        ? 'reloading'
+                        : hud.player.portInRange
+                          ? 'in-range'
+                          : ''
+                    }`}
+                    onClick={() => engineRef.current?.firePlayerBroadside('port')}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Flame size={15} />
+                      左舷齊射
+                    </span>
+                    <span className="sub-hint">
+                      {hud.player.portReload < 1
+                        ? `裝填 ${Math.round(hud.player.portReload * 100)}%`
+                        : hud.player.portInRange
+                          ? '已鎖定射界 (Q)'
+                          : '待命 (Q)'}
+                    </span>
+                    <div
+                      className="reload-bar"
+                      style={{ width: `${hud.player.portReload * 100}%` }}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`nautical-btn fire-btn ${
+                      hud.player.starboardReload < 1
+                        ? 'reloading'
+                        : hud.player.starboardInRange
+                          ? 'in-range'
+                          : ''
+                    }`}
+                    onClick={() => engineRef.current?.firePlayerBroadside('starboard')}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Crosshair size={15} />
+                      右舷齊射
+                    </span>
+                    <span className="sub-hint">
+                      {hud.player.starboardReload < 1
+                        ? `裝填 ${Math.round(hud.player.starboardReload * 100)}%`
+                        : hud.player.starboardInRange
+                          ? '已鎖定射界 (E)'
+                          : '待命 (E)'}
+                    </span>
+                    <div
+                      className="reload-bar"
+                      style={{ width: `${hud.player.starboardReload * 100}%` }}
+                    />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* START / VICTORY / DEFEAT / SETTINGS MODAL */}
+      {(hud?.phase === 'menu' ||
+        hud?.phase === 'victory' ||
+        hud?.phase === 'defeat' ||
+        showSettings) && (
+        <div className="modal-backdrop">
+          <div className="modal-card" role="dialog" aria-modal="true" aria-label="海戰指揮室">
+            <h1 className="modal-title">
+              <Anchor size={26} />
+              {hud?.phase === 'victory'
+                ? '大獲全勝！擊沉敵艦'
+                : hud?.phase === 'defeat'
+                  ? '戰艦沉沒 — 敗北'
+                  : showSettings && hud?.phase === 'playing'
+                    ? '海象與戰術設定'
+                    : '風帆海戰模擬器'}
+            </h1>
+            <p className="modal-subtitle">
+              {hud?.phase === 'victory'
+                ? `耗時 ${hud.elapsedSeconds} 秒｜發射 ${hud.playerShotsFired} 發砲彈｜命中率 ${accuracy}%。你完美駕馭了風力與洋流！`
+                : hud?.phase === 'defeat'
+                  ? `無畏號在激烈砲火中進水傾覆（命中率 ${accuracy}%）。調整航向避開頂風失速，再次挑戰！`
+                  : '17 世紀加勒比海方塊戰艦對決：精準掌握風向受風角、洋流漂移、船帆配平與左右舷火砲齊射，擊毀敵艦方塊船體使其進水沉沒！'}
+            </p>
+
+            <div className="option-group">
+              <div className="option-label">海象與風浪預設（Ocean Next-Gen 波浪模擬）</div>
+              <div className="option-grid">
+                {(Object.keys(SEA_STATE_PRESETS) as SeaStateId[]).map((id) => {
+                  const p = SEA_STATE_PRESETS[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`nautical-btn ${seaState === id ? 'active' : ''}`}
+                      onClick={() => handleSeaStateChange(id)}
+                    >
+                      <span>{p.label}</span>
+                      <span className="sub-hint">
+                        風 {p.windSpeedKnots}kt · 流 {p.currentSpeedKnots}kt
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="option-group">
+              <div className="option-label">敵艦 AI 船長難度</div>
+              <div className="option-grid">
+                {DIFFICULTY_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`nautical-btn ${difficulty === opt.id ? 'active' : ''}`}
+                    onClick={() => handleDifficultyChange(opt.id)}
+                  >
+                    <span>{opt.label}</span>
+                    <span className="sub-hint">{opt.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {showSettings && hud?.phase === 'playing' ? (
+              <div className="control-row" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="primary-cta"
+                  style={{ flex: 1, marginTop: 0 }}
+                  onClick={() => setShowSettings(false)}
+                >
+                  繼續海戰
+                </button>
+                <button
+                  type="button"
+                  className="nautical-btn"
+                  style={{ minHeight: 52, padding: '0 16px' }}
+                  onClick={handleStart}
+                >
+                  <RotateCcw size={18} />
+                  <span className="sub-hint">重新開戰</span>
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="primary-cta" onClick={handleStart}>
+                {hud?.phase === 'menu' ? '揚帆起航・開始海戰' : '再戰一局'}
+              </button>
+            )}
+
+            <div className="tips-box">
+              <strong style={{ color: '#f0c96e', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Shield size={13} /> 航海與砲擊要訣
+              </strong>
+              <div>• 羅盤「藍箭頭」為風向、「青虛線箭頭」為洋流，避免船首正對風向（頂風失速）。</div>
+              <div>• 戰帆（33%–66%）轉向更靈活；當海面扇形射界轉為綠色即可齊射！</div>
+              <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 左右舷齊射 · 1/2 換彈 · C 切換視角 · 拖曳旋轉鏡頭。</div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
