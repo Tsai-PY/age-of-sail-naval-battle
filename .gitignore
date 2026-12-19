@@ -3,5 +3,6 @@ dist
 dist-ssr
 *.local
 *.tsbuildinfo
+.netlify
 .DS_Store
 Thumbs.db
