@@ -37,6 +37,8 @@ interface Particle {
   maxAge: number;
   gravity: number;
   growRate: number;
+  baseOpacity?: number;
+  alignToVelocity?: boolean;
 }
 
 interface PendingShot {
@@ -96,6 +98,9 @@ export class NavalBattleEngine {
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
   private pendingShots: PendingShot[] = [];
+  private recentHits: Record<'player' | 'enemy', number[]> = { player: [], enemy: [] };
+  private flashLight: THREE.PointLight;
+  private cameraShake = 0;
   private wakeTimer = 0;
   private hudEmitTimer = 0;
   private rafId = 0;
@@ -108,6 +113,9 @@ export class NavalBattleEngine {
   private smokeGeo = new THREE.SphereGeometry(0.65, 7, 7);
   private splashGeo = new THREE.SphereGeometry(0.55, 7, 7);
   private woodGeo = new THREE.BoxGeometry(0.58, 0.58, 0.58);
+  private splinterGeo = new THREE.BoxGeometry(0.14, 0.08, 0.96);
+  private sparkGeo = new THREE.BoxGeometry(0.11, 0.11, 0.72);
+  private ringGeo = new THREE.RingGeometry(0.45, 0.92, 18);
   private wakeGeo = new THREE.PlaneGeometry(2.6, 2.6);
 
   constructor(container: HTMLElement, onHudUpdate: (snapshot: HudSnapshot) => void) {
@@ -145,6 +153,9 @@ export class NavalBattleEngine {
     this.sunLight = new THREE.DirectionalLight(preset.sunColor, 2.0);
     this.sunLight.position.set(140, 125, -220);
     this.scene.add(this.sunLight);
+
+    this.flashLight = new THREE.PointLight(0xff9421, 0, 62);
+    this.scene.add(this.flashLight);
 
     // Distant Caribbean islands for visual reference & horizon depth
     this.addHorizonIslands();
@@ -373,6 +384,9 @@ export class NavalBattleEngine {
     this.projectiles = [];
     this.particles = [];
     this.pendingShots = [];
+    this.recentHits = { player: [], enemy: [] };
+    this.flashLight.intensity = 0;
+    this.cameraShake = 0;
   }
 
   private pushEvent(text: string, tone: CombatEvent['tone']) {
@@ -502,21 +516,77 @@ export class NavalBattleEngine {
   }
 
   private spawnSmokeBurst(pos: THREE.Vector3, dirVel: THREE.Vector3) {
-    // Brief bright orange muzzle flash
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xffb703, transparent: true, opacity: 0.95 });
+    // Dynamic warm muzzle flash illumination
+    this.flashLight.position.copy(pos);
+    this.flashLight.intensity = Math.max(this.flashLight.intensity, 18);
+
+    // Bright white-yellow inner flash core + outer orange muzzle fireball
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff8d6, transparent: true, opacity: 1.0 });
+    const core = new THREE.Mesh(this.smokeGeo, coreMat);
+    core.position.copy(pos);
+    core.scale.setScalar(0.55);
+    this.scene.add(core);
+    this.particles.push({
+      mesh: core,
+      vel: dirVel.clone().multiplyScalar(0.45),
+      rotVel: new THREE.Vector3(),
+      age: 0,
+      maxAge: 0.11,
+      gravity: 0,
+      growRate: 3.8,
+      baseOpacity: 1.0,
+    });
+
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xff8c00, transparent: true, opacity: 0.92 });
     const flash = new THREE.Mesh(this.smokeGeo, flashMat);
     flash.position.copy(pos);
-    flash.scale.setScalar(0.75);
+    flash.scale.setScalar(0.85);
     this.scene.add(flash);
     this.particles.push({
       mesh: flash,
-      vel: dirVel.clone().multiplyScalar(0.4),
+      vel: dirVel.clone().multiplyScalar(0.35),
       rotVel: new THREE.Vector3(),
       age: 0,
-      maxAge: 0.14,
+      maxAge: 0.17,
       gravity: 0,
-      growRate: 3.5,
+      growRate: 4.2,
+      baseOpacity: 0.92,
     });
+
+    // Muzzle sparks spraying forward out of the barrel
+    const forwardDir = dirVel.clone().normalize();
+    const sparkColors = [0xfff3b0, 0xffd166, 0xff9f1c, 0xff5400];
+    const sparkCount = 11;
+    for (let i = 0; i < sparkCount; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: sparkColors[i % sparkColors.length],
+        transparent: true,
+        opacity: 1.0,
+      });
+      const spark = new THREE.Mesh(this.sparkGeo, mat);
+      spark.position.copy(pos);
+      spark.scale.setScalar(0.65 + Math.random() * 0.65);
+
+      const speed = 13 + Math.random() * 16;
+      const sv = new THREE.Vector3(
+        forwardDir.x * speed + (Math.random() - 0.5) * 9,
+        forwardDir.y * speed * 0.4 + 1.5 + Math.random() * 6,
+        forwardDir.z * speed + (Math.random() - 0.5) * 9
+      );
+      spark.lookAt(pos.clone().add(sv));
+      this.scene.add(spark);
+      this.particles.push({
+        mesh: spark,
+        vel: sv,
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 0.28 + Math.random() * 0.24,
+        gravity: 20,
+        growRate: -0.9,
+        baseOpacity: 1.0,
+        alignToVelocity: true,
+      });
+    }
 
     // Expanding powder smoke puff drifting with wind
     const windVx = Math.sin(this.windDirRad) * this.windSpeedKnots * 0.25;
@@ -544,6 +614,231 @@ export class NavalBattleEngine {
         maxAge: 1.4 + Math.random() * 0.5,
         gravity: -0.4,
         growRate: 2.2,
+        baseOpacity: 0.65,
+      });
+    }
+  }
+
+  /**
+   * Impact explosion scaling dynamically with recent hit count on the target ship:
+   * 1 hit = compact sparks & small blast; 2-5+ hits = massive multi-layered fireball,
+   * shockwave ring, dense sparks shower, dark smoke plume & camera shake!
+   */
+  private spawnImpactExplosion(
+    pos: THREE.Vector3,
+    impactVel: THREE.Vector3,
+    targetId: 'player' | 'enemy',
+    hitHull: boolean
+  ) {
+    // Track rolling salvo hits within 1.35s window
+    const list = this.recentHits[targetId].filter((t) => this.simTime - t < 1.35);
+    list.push(this.simTime);
+    this.recentHits[targetId] = list;
+    const hitCount = list.length;
+
+    // Scale intensity: 1 hit => ~0.72, 2 hits => ~1.14, 3 hits => ~1.56, 5 hits => ~2.4
+    const baseMult = hitHull ? 1.0 : 0.72;
+    const intensity = Math.min(2.6, (0.72 + (hitCount - 1) * 0.42) * baseMult);
+
+    // Dynamic explosion light
+    this.flashLight.position.copy(pos);
+    this.flashLight.intensity = Math.max(this.flashLight.intensity, 18 * intensity);
+
+    // Subtle camera shake when heavy hits land
+    if (targetId === 'player' || hitCount >= 2) {
+      const shakeBoost = (targetId === 'player' ? 0.32 : 0.16) * intensity;
+      this.cameraShake = Math.min(1.4, this.cameraShake + shakeBoost);
+    }
+
+    // Play deep explosion boom on hull or multi-hit impacts
+    const camDist = this.camera.position.distanceTo(pos);
+    if (hitHull || hitCount >= 2) {
+      this.audio.playExplosion(Math.max(0.15, 1 - camDist / 260), intensity);
+    }
+
+    // 1) Multi-layered fireball core (scales with hitCount)
+    const fireColors = [0xfff8d6, 0xffb703, 0xfb5607, 0xd62828];
+    const fireballLayers = Math.min(5, 1 + Math.floor(hitCount * 0.85));
+    for (let i = 0; i < fireballLayers; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: fireColors[i % fireColors.length],
+        transparent: true,
+        opacity: 0.96,
+      });
+      const fb = new THREE.Mesh(this.smokeGeo, mat);
+      fb.position.set(
+        pos.x + (Math.random() - 0.5) * 0.9 * intensity,
+        pos.y + (Math.random() - 0.5) * 0.7 * intensity,
+        pos.z + (Math.random() - 0.5) * 0.9 * intensity
+      );
+      fb.scale.setScalar((0.55 + Math.random() * 0.45) * intensity);
+      this.scene.add(fb);
+      this.particles.push({
+        mesh: fb,
+        vel: new THREE.Vector3(
+          (Math.random() - 0.5) * 3.5 * intensity,
+          1.8 + Math.random() * 2.5 * intensity,
+          (Math.random() - 0.5) * 3.5 * intensity
+        ),
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 0.2 + 0.08 * intensity + Math.random() * 0.12,
+        gravity: -1.5,
+        growRate: 4.5 * intensity,
+        baseOpacity: 0.96,
+      });
+    }
+
+    // 2) Glowing shockwave ring on multi-hit blasts (hitCount >= 2)
+    if (hitCount >= 2) {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffc300,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(this.ringGeo, ringMat);
+      ring.position.copy(pos);
+      ring.lookAt(this.camera.position);
+      ring.scale.setScalar(0.55 * intensity);
+      this.scene.add(ring);
+      this.particles.push({
+        mesh: ring,
+        vel: new THREE.Vector3(),
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 0.28 + 0.06 * intensity,
+        gravity: 0,
+        growRate: 13 * intensity,
+        baseOpacity: 0.82,
+      });
+    }
+
+    // 3) Fiery sparks shower (more hits => dramatically larger & wider spark shower)
+    const sparkCount = Math.min(34, Math.round(7 + hitCount * 6));
+    const sparkPalette = [0xfff5c0, 0xffd166, 0xff9f1c, 0xf95738];
+    const bounceDir = impactVel.clone().normalize().multiplyScalar(-0.4);
+    for (let i = 0; i < sparkCount; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: sparkPalette[i % sparkPalette.length],
+        transparent: true,
+        opacity: 1.0,
+      });
+      const sp = new THREE.Mesh(this.sparkGeo, mat);
+      sp.position.copy(pos);
+      sp.scale.setScalar((0.55 + Math.random() * 0.65) * Math.min(1.8, 0.75 + intensity * 0.45));
+
+      const spreadSpeed = (9 + Math.random() * 14) * (0.75 + intensity * 0.35);
+      const sv = new THREE.Vector3(
+        (Math.random() - 0.5 + bounceDir.x) * spreadSpeed,
+        4 + Math.random() * 11 * (0.7 + intensity * 0.35),
+        (Math.random() - 0.5 + bounceDir.z) * spreadSpeed
+      );
+      sp.lookAt(pos.clone().add(sv));
+      this.scene.add(sp);
+      this.particles.push({
+        mesh: sp,
+        vel: sv,
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 0.42 + Math.random() * 0.45,
+        gravity: 22,
+        growRate: -0.65,
+        baseOpacity: 1.0,
+        alignToVelocity: true,
+      });
+    }
+
+    // 4) Dark scorch blast smoke drifting with wind
+    const windVx = Math.sin(this.windDirRad) * this.windSpeedKnots * 0.22;
+    const windVz = -Math.cos(this.windDirRad) * this.windSpeedKnots * 0.22;
+    const smokeCount = Math.min(6, 2 + Math.floor(hitCount * 0.8));
+    for (let i = 0; i < smokeCount; i++) {
+      const shade = i % 2 === 0 ? 0x2b2d34 : 0x4b5563;
+      const mat = new THREE.MeshStandardMaterial({
+        color: shade,
+        roughness: 1,
+        transparent: true,
+        opacity: 0.72,
+      });
+      const sm = new THREE.Mesh(this.smokeGeo, mat);
+      sm.position.set(
+        pos.x + (Math.random() - 0.5) * 1.2 * intensity,
+        pos.y + 0.4,
+        pos.z + (Math.random() - 0.5) * 1.2 * intensity
+      );
+      sm.scale.setScalar((0.65 + Math.random() * 0.5) * intensity);
+      this.scene.add(sm);
+      this.particles.push({
+        mesh: sm,
+        vel: new THREE.Vector3(
+          windVx + (Math.random() - 0.5) * 2.5 * intensity,
+          2.2 + Math.random() * 2.4 * intensity,
+          windVz + (Math.random() - 0.5) * 2.5 * intensity
+        ),
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 1.25 + Math.random() * 0.7,
+        gravity: -0.6,
+        growRate: 2.3 * Math.min(1.6, intensity),
+        baseOpacity: 0.72,
+      });
+    }
+
+    // 5) Spray jagged wooden splinters bursting out from the damaged hull!
+    this.spawnWoodSplinters(pos, impactVel, hitCount);
+  }
+
+  private spawnWoodSplinters(
+    pos: THREE.Vector3,
+    impactVel: THREE.Vector3,
+    hitCount: number
+  ) {
+    const splinterColors = [0x8c5a32, 0xb88b58, 0x5c3a21, 0xd4a373, 0x3b2618];
+    const count = Math.min(26, 8 + hitCount * 4);
+    const outDir = impactVel.clone().normalize().multiplyScalar(-0.35);
+
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: splinterColors[i % splinterColors.length],
+        roughness: 0.85,
+      });
+      const shard = new THREE.Mesh(this.splinterGeo, mat);
+      shard.position.set(
+        pos.x + (Math.random() - 0.5) * 1.2,
+        pos.y + (Math.random() - 0.5) * 1.0,
+        pos.z + (Math.random() - 0.5) * 1.2
+      );
+      shard.scale.set(
+        0.6 + Math.random() * 0.9,
+        0.6 + Math.random() * 0.8,
+        0.55 + Math.random() * 1.2
+      );
+      shard.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI
+      );
+      this.scene.add(shard);
+
+      const speedBoost = 1 + Math.min(0.8, (hitCount - 1) * 0.2);
+      this.particles.push({
+        mesh: shard,
+        vel: new THREE.Vector3(
+          ((Math.random() - 0.5) * 16 + outDir.x * 8) * speedBoost,
+          (4.5 + Math.random() * 9.5) * speedBoost,
+          ((Math.random() - 0.5) * 16 + outDir.z * 8) * speedBoost
+        ),
+        rotVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18
+        ),
+        age: 0,
+        maxAge: 1.2 + Math.random() * 0.75,
+        gravity: 21,
+        growRate: 0,
       });
     }
   }
@@ -798,6 +1093,7 @@ export class NavalBattleEngine {
 
           const camDist = this.camera.position.distanceTo(p.pos);
           this.audio.playWoodHit(Math.max(0.15, 1 - camDist / 240));
+          this.spawnImpactExplosion(p.pos, p.vel, target.id, hitHull);
 
           if (p.ammo === 'round') {
             const dmg = hitHull ? 5.8 : 2.6;
@@ -851,9 +1147,13 @@ export class NavalBattleEngine {
 
       pt.vel.y -= pt.gravity * dt;
       pt.mesh.position.addScaledVector(pt.vel, dt);
-      pt.mesh.rotation.x += pt.rotVel.x * dt;
-      pt.mesh.rotation.y += pt.rotVel.y * dt;
-      pt.mesh.rotation.z += pt.rotVel.z * dt;
+      if (pt.alignToVelocity && pt.vel.lengthSq() > 0.05) {
+        pt.mesh.lookAt(pt.mesh.position.clone().add(pt.vel));
+      } else {
+        pt.mesh.rotation.x += pt.rotVel.x * dt;
+        pt.mesh.rotation.y += pt.rotVel.y * dt;
+        pt.mesh.rotation.z += pt.rotVel.z * dt;
+      }
 
       if (pt.growRate !== 0) {
         const s = Math.max(0.05, pt.mesh.scale.x + pt.growRate * dt);
@@ -862,8 +1162,16 @@ export class NavalBattleEngine {
 
       const mat = pt.mesh.material as THREE.MeshStandardMaterial;
       if (mat.transparent) {
-        mat.opacity = Math.max(0, (1 - pt.age / pt.maxAge) * 0.75);
+        const base = pt.baseOpacity ?? 0.75;
+        mat.opacity = Math.max(0, (1 - pt.age / pt.maxAge) * base);
       }
+    }
+
+    // Decay dynamic muzzle/explosion flash light
+    if (this.flashLight.intensity > 0.05) {
+      this.flashLight.intensity *= Math.max(0, 1 - dt * 16);
+    } else {
+      this.flashLight.intensity = 0;
     }
   }
 
@@ -900,6 +1208,14 @@ export class NavalBattleEngine {
       );
       this.camera.position.lerp(desired, Math.min(1, dt * 6));
       this.camera.lookAt(targetPos);
+    }
+
+    // Subtle explosion camera shake
+    if (this.cameraShake > 0.01) {
+      this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
+      this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.8;
+      this.camera.position.z += (Math.random() - 0.5) * this.cameraShake;
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 3.8);
     }
   }
 

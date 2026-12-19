@@ -121,6 +121,45 @@ export class NavalAudio {
     noise.stop(now + 0.25);
   }
 
+  public playExplosion(distanceFactor = 1, intensity = 1) {
+    if (this.muted || !this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.12, Math.min(1, distanceFactor)) * Math.min(1.5, 0.7 + intensity * 0.35);
+
+    // Deep hull blast thump
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(95 + Math.random() * 20, now);
+    osc.frequency.exponentialRampToValueAtTime(22, now + 0.45);
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.24 * vol, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+    osc.connect(oscGain);
+    oscGain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.5);
+
+    // Crackling blast debris roar
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900 + intensity * 350, now);
+    filter.frequency.exponentialRampToValueAtTime(160, now + 0.52);
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.32 * vol, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.58);
+  }
+
   public playWaterSplash(distanceFactor = 1) {
     if (this.muted || !this.ctx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
