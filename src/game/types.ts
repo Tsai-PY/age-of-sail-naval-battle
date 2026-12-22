@@ -3,6 +3,90 @@ export type Difficulty = 'novice' | 'veteran' | 'admiral';
 export type SeaStateId = 'tradeWinds' | 'caribbeanGale' | 'stormSwell';
 export type CameraMode = 'follow' | 'tactical' | 'deck';
 export type GamePhase = 'menu' | 'playing' | 'victory' | 'defeat';
+export type ShipClassId = 'small' | 'medium' | 'large';
+export type FleetModeId = '1v1' | '2v2' | '2v1' | '1v2';
+
+export interface ShipClassSpec {
+  id: ShipClassId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  scale: number;
+  maxHullHp: number;
+  maxSailHp: number;
+  reloadDuration: number; // seconds (2x slower than original 4.6s)
+  cannonsPerSide: number;
+  cannonRange: number;
+  damageMult: number;
+  speedMult: number;
+  turnMult: number;
+  collisionRadius: number;
+}
+
+export const SHIP_CLASS_SPECS: Record<ShipClassId, ShipClassSpec> = {
+  small: {
+    id: 'small',
+    label: '小型輕快艦',
+    shortLabel: '小型',
+    description: '高機動、轉向靈活、每舷 3 砲',
+    scale: 0.78,
+    maxHullHp: 150,
+    maxSailHp: 160,
+    reloadDuration: 7.8,
+    cannonsPerSide: 3,
+    cannonRange: 114,
+    damageMult: 0.85,
+    speedMult: 1.22,
+    turnMult: 1.42,
+    collisionRadius: 12.5,
+  },
+  medium: {
+    id: 'medium',
+    label: '中型雙桅艦',
+    shortLabel: '中型',
+    description: '均衡火力與機動、每舷 5 砲',
+    scale: 1.0,
+    maxHullHp: 200,
+    maxSailHp: 200,
+    reloadDuration: 9.2,
+    cannonsPerSide: 5,
+    cannonRange: 128,
+    damageMult: 1.0,
+    speedMult: 1.0,
+    turnMult: 1.0,
+    collisionRadius: 15.5,
+  },
+  large: {
+    id: 'large',
+    label: '大型重裝艦',
+    shortLabel: '大型',
+    description: '厚重裝甲與猛烈火力、每舷 8 砲',
+    scale: 1.24,
+    maxHullHp: 280,
+    maxSailHp: 240,
+    reloadDuration: 10.8,
+    cannonsPerSide: 8,
+    cannonRange: 146,
+    damageMult: 1.22,
+    speedMult: 0.85,
+    turnMult: 0.74,
+    collisionRadius: 19.0,
+  },
+};
+
+export interface FleetModeSpec {
+  id: FleetModeId;
+  label: string;
+  playerCount: number;
+  enemyCount: number;
+}
+
+export const FLEET_MODES: Record<FleetModeId, FleetModeSpec> = {
+  '1v1': { id: '1v1', label: '1 對 1', playerCount: 1, enemyCount: 1 },
+  '2v2': { id: '2v2', label: '2 對 2', playerCount: 2, enemyCount: 2 },
+  '2v1': { id: '2v1', label: '2 對 1', playerCount: 2, enemyCount: 1 },
+  '1v2': { id: '1v2', label: '1 對 2', playerCount: 1, enemyCount: 2 },
+};
 
 export interface SeaStatePreset {
   id: SeaStateId;
@@ -73,7 +157,11 @@ export const SEA_STATE_PRESETS: Record<SeaStateId, SeaStatePreset> = {
 };
 
 export interface ShipTelemetry {
+  uid: string;
+  team: 'player' | 'enemy';
   name: string;
+  shipClass: ShipClassId;
+  classLabel: string;
   hullHp: number;
   maxHullHp: number;
   sailHp: number;
@@ -103,8 +191,13 @@ export interface CombatEvent {
 
 export interface HudSnapshot {
   phase: GamePhase;
-  player: ShipTelemetry;
-  enemy: ShipTelemetry;
+  fleetMode: FleetModeId;
+  playerClass: ShipClassId;
+  enemyClass: ShipClassId;
+  activePlayerIndex: number;
+  player: ShipTelemetry; // currently controlled player ship
+  playerShips: ShipTelemetry[];
+  enemyShips: ShipTelemetry[];
   windDirDeg: number; // direction wind blows TOWARD (0 = North, 90 = East)
   windSpeedKnots: number;
   currentDirDeg: number; // direction current flows TOWARD

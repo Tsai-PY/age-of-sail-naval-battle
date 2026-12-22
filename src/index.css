@@ -100,6 +100,55 @@ input {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding: 5px 6px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.ship-card-clickable {
+  cursor: pointer;
+}
+
+.ship-card-active {
+  border-color: rgba(240, 201, 110, 0.72);
+  background: rgba(240, 201, 110, 0.12);
+}
+
+.ship-card-sunk {
+  opacity: 0.48;
+}
+
+.ship-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(240, 201, 110, 0.22);
+  color: var(--gold);
+  margin-left: 4px;
+}
+
+.ship-pill-ai {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.option-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.switch-ship-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  gap: 6px;
+  border-color: rgba(240, 201, 110, 0.65);
+  background: rgba(240, 201, 110, 0.18);
+  color: #fff6d6;
+  font-size: 13px;
+  font-weight: 800;
 }
 
 .ship-header {
@@ -533,5 +582,8 @@ input {
   }
   .option-grid {
     grid-template-columns: 1fr;
+  }
+  .option-grid-4 {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

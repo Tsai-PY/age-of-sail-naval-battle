@@ -4,26 +4,27 @@ import {
   CameraMode,
   CombatEvent,
   Difficulty,
+  FLEET_MODES,
+  FleetModeId,
   GamePhase,
   HudSnapshot,
   SEA_STATE_PRESETS,
+  SHIP_CLASS_SPECS,
   SeaStateId,
+  ShipClassId,
 } from './types';
 import { OceanSystem } from './ocean';
 import { computeHullBuoyancy, evaluatePointOfSail, normalizeAngle, normalizeDeg } from './physics';
-import {
-  BROADSIDE_ARC_HALF_DEG,
-  CANNON_RANGE,
-  RELOAD_DURATION,
-  VoxelShip,
-} from './voxelShip';
+import { BROADSIDE_ARC_HALF_DEG, ShipColors, VoxelShip } from './voxelShip';
 import { EnemyCaptainAI } from './ai';
 import { NavalAudio } from './audio';
 
 interface Projectile {
   mesh: THREE.Object3D;
-  owner: 'player' | 'enemy';
+  ownerTeam: 'player' | 'enemy';
+  ownerUid: string;
   ammo: AmmoType;
+  damageMult: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   age: number;
@@ -44,11 +45,57 @@ interface Particle {
 interface PendingShot {
   delay: number;
   ship: VoxelShip;
-  target: VoxelShip;
+  target: VoxelShip | null;
   side: 'port' | 'starboard';
   ammo: AmmoType;
   cannonIndex: number;
 }
+
+const PLAYER_PALETTES: ShipColors[] = [
+  {
+    hullDark: 0x262a26,
+    hullMid: 0x333832,
+    hullLight: 0xb68b5a,
+    trimStripe: 0xeab308,
+    bowAccent: 0x455073,
+    sailPrimary: 0xf7f5ef,
+    sailAccent: 0xeeebe1,
+    flagColor: 0xf8fafc,
+  },
+  {
+    hullDark: 0x1e293b,
+    hullMid: 0x2d3c52,
+    hullLight: 0xbe9362,
+    trimStripe: 0x38bdf8,
+    bowAccent: 0x1d4ed8,
+    sailPrimary: 0xf1f5f9,
+    sailAccent: 0xdbeafe,
+    flagColor: 0x38bdf8,
+  },
+];
+
+const ENEMY_PALETTES: ShipColors[] = [
+  {
+    hullDark: 0x241a18,
+    hullMid: 0x3a2420,
+    hullLight: 0x9c7048,
+    trimStripe: 0xd97706,
+    bowAccent: 0x8f1d1d,
+    sailPrimary: 0xefe6d8,
+    sailAccent: 0xc83737,
+    flagColor: 0x18181b,
+  },
+  {
+    hullDark: 0x291a24,
+    hullMid: 0x432336,
+    hullLight: 0x946a49,
+    trimStripe: 0xf43f5e,
+    bowAccent: 0x7f1d1d,
+    sailPrimary: 0xf3e8e2,
+    sailAccent: 0x991b1b,
+    flagColor: 0xdc2626,
+  },
+];
 
 export class NavalBattleEngine {
   private container: HTMLElement;
@@ -60,17 +107,21 @@ export class NavalBattleEngine {
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
 
-  private player!: VoxelShip;
-  private enemy!: VoxelShip;
-  private ai = new EnemyCaptainAI();
+  private playerShips: VoxelShip[] = [];
+  private enemyShips: VoxelShip[] = [];
+  private activePlayerIndex = 0;
+  private aiControllers = new Map<string, EnemyCaptainAI>();
   public audio = new NavalAudio();
 
-  // Environment state
+  // Environment & match setup state
   private seaStateId: SeaStateId = 'tradeWinds';
   private difficulty: Difficulty = 'veteran';
-  private windDirRad = (62 * Math.PI) / 180; // Blowing toward ENE
+  private fleetMode: FleetModeId = '1v1';
+  private playerClass: ShipClassId = 'medium';
+  private enemyClass: ShipClassId = 'medium';
+  private windDirRad = (62 * Math.PI) / 180;
   private windSpeedKnots = 14;
-  private currentDirRad = (155 * Math.PI) / 180; // Flowing toward SSE
+  private currentDirRad = (155 * Math.PI) / 180;
   private currentSpeedKnots = 2.5;
 
   // Game state
@@ -86,10 +137,10 @@ export class NavalBattleEngine {
 
   // Input state
   private keys = new Set<string>();
-  private touchRudder = 0; // -1, 0, +1
+  private touchRudder = 0;
   private orbitYaw = 0.25;
   private orbitPitch = 0.42;
-  private orbitDist = 52;
+  private orbitDist = 56;
   private isDragging = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
@@ -98,7 +149,7 @@ export class NavalBattleEngine {
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
   private pendingShots: PendingShot[] = [];
-  private recentHits: Record<'player' | 'enemy', number[]> = { player: [], enemy: [] };
+  private recentHits = new Map<string, number[]>();
   private flashLight: THREE.PointLight;
   private cameraShake = 0;
   private wakeTimer = 0;
@@ -109,7 +160,11 @@ export class NavalBattleEngine {
 
   // Shared geometries/materials for performance
   private roundBallGeo = new THREE.SphereGeometry(0.28, 8, 8);
-  private roundBallMat = new THREE.MeshStandardMaterial({ color: 0x181a1f, metalness: 0.7, roughness: 0.4 });
+  private roundBallMat = new THREE.MeshStandardMaterial({
+    color: 0x181a1f,
+    metalness: 0.7,
+    roughness: 0.4,
+  });
   private smokeGeo = new THREE.SphereGeometry(0.65, 7, 7);
   private splashGeo = new THREE.SphereGeometry(0.55, 7, 7);
   private woodGeo = new THREE.BoxGeometry(0.36, 0.36, 0.36);
@@ -142,11 +197,9 @@ export class NavalBattleEngine {
     this.windSpeedKnots = preset.windSpeedKnots;
     this.currentSpeedKnots = preset.currentSpeedKnots;
 
-    // Sky dome
     this.skyMesh = this.createSkyDome(preset.skyTopColor, preset.skyHorizonColor);
     this.scene.add(this.skyMesh);
 
-    // Lights
     this.hemiLight = new THREE.HemisphereLight(0xcbeeff, 0x15405c, 0.95);
     this.scene.add(this.hemiLight);
 
@@ -157,21 +210,25 @@ export class NavalBattleEngine {
     this.flashLight = new THREE.PointLight(0xff9421, 0, 62);
     this.scene.add(this.flashLight);
 
-    // Distant Caribbean islands for visual reference & horizon depth
     this.addHorizonIslands();
 
-    // Ocean (Ocean Community Next Gen inspired shader + current drift particles)
     this.ocean = new OceanSystem(preset, this.windDirRad, this.currentDirRad);
     this.ocean.addToScene(this.scene);
 
-    // Spawn ships
-    this.spawnShips();
+    this.spawnFleets();
 
-    // Bind events
     this.bindEvents();
     this.lastFrameMs = performance.now();
     this.emitHud();
     this.loop(this.lastFrameMs);
+  }
+
+  private get activePlayer(): VoxelShip {
+    return this.playerShips[this.activePlayerIndex] ?? this.playerShips[0];
+  }
+
+  private get allShips(): VoxelShip[] {
+    return [...this.playerShips, ...this.enemyShips];
   }
 
   private createSkyDome(topHex: string, horizonHex: string): THREE.Mesh {
@@ -229,58 +286,97 @@ export class NavalBattleEngine {
     }
   }
 
-  private spawnShips() {
-    if (this.player) this.scene.remove(this.player.root);
-    if (this.enemy) this.scene.remove(this.enemy.root);
+  private spawnFleets() {
+    for (const s of this.allShips) {
+      this.scene.remove(s.root);
+    }
+    this.playerShips = [];
+    this.enemyShips = [];
+    this.aiControllers.clear();
 
-    this.player = new VoxelShip(
-      'player',
-      '皇家雙桅艦・無畏號',
-      {
-        hullDark: 0x262a26,
-        hullMid: 0x333832,
-        hullLight: 0xb68b5a,
-        trimStripe: 0xeab308,
-        bowAccent: 0x455073,
-        sailPrimary: 0xf7f5ef,
-        sailAccent: 0xeeebe1,
-        flagColor: 0xf8fafc,
-      },
-      -52,
-      26,
-      (35 * Math.PI) / 180
-    );
+    const mode = FLEET_MODES[this.fleetMode];
+    const pNames = ['皇家一號・無畏號', '皇家二號・勇氣號'];
+    const eNames = ['海盜一號・復仇號', '海盜二號・黑珍珠號'];
 
-    this.enemy = new VoxelShip(
-      'enemy',
-      '海盜雙桅艦・復仇號',
-      {
-        hullDark: 0x241a18,
-        hullMid: 0x3a2420,
-        hullLight: 0x9c7048,
-        trimStripe: 0xd97706,
-        bowAccent: 0x8f1d1d,
-        sailPrimary: 0xefe6d8,
-        sailAccent: 0xc83737,
-        flagColor: 0x18181b,
-      },
-      56,
-      -34,
-      (215 * Math.PI) / 180
-    );
+    const playerSpawns =
+      mode.playerCount === 1
+        ? [{ x: -54, z: 24, h: (35 * Math.PI) / 180 }]
+        : [
+            { x: -64, z: 34, h: (35 * Math.PI) / 180 },
+            { x: -40, z: 54, h: (35 * Math.PI) / 180 },
+          ];
 
-    this.scene.add(this.player.root);
-    this.scene.add(this.enemy.root);
+    const enemySpawns =
+      mode.enemyCount === 1
+        ? [{ x: 58, z: -34, h: (215 * Math.PI) / 180 }]
+        : [
+            { x: 64, z: -26, h: (215 * Math.PI) / 180 },
+            { x: 40, z: -56, h: (215 * Math.PI) / 180 },
+          ];
+
+    for (let i = 0; i < mode.playerCount; i++) {
+      const sp = playerSpawns[i];
+      const uid = `player-${i}`;
+      const ship = new VoxelShip(
+        uid,
+        'player',
+        pNames[i],
+        this.playerClass,
+        PLAYER_PALETTES[i % PLAYER_PALETTES.length],
+        sp.x,
+        sp.z,
+        sp.h
+      );
+      this.playerShips.push(ship);
+      this.scene.add(ship.root);
+      this.aiControllers.set(uid, new EnemyCaptainAI());
+    }
+
+    for (let i = 0; i < mode.enemyCount; i++) {
+      const sp = enemySpawns[i];
+      const uid = `enemy-${i}`;
+      const ship = new VoxelShip(
+        uid,
+        'enemy',
+        eNames[i],
+        this.enemyClass,
+        ENEMY_PALETTES[i % ENEMY_PALETTES.length],
+        sp.x,
+        sp.z,
+        sp.h
+      );
+      this.enemyShips.push(ship);
+      this.scene.add(ship.root);
+      this.aiControllers.set(uid, new EnemyCaptainAI());
+    }
+
+    this.activePlayerIndex = 0;
+    this.syncAimingArcVisibility();
   }
 
-  public startBattle(seaStateId?: SeaStateId, difficulty?: Difficulty) {
+  private syncAimingArcVisibility() {
+    this.playerShips.forEach((s, idx) => {
+      s.setShowAimingArcs(idx === this.activePlayerIndex && !s.sinking);
+    });
+  }
+
+  public startBattle(
+    seaStateId?: SeaStateId,
+    difficulty?: Difficulty,
+    fleetMode?: FleetModeId,
+    playerClass?: ShipClassId,
+    enemyClass?: ShipClassId
+  ) {
     this.audio.unlock();
     if (seaStateId) this.seaStateId = seaStateId;
     if (difficulty) this.difficulty = difficulty;
+    if (fleetMode) this.fleetMode = fleetMode;
+    if (playerClass) this.playerClass = playerClass;
+    if (enemyClass) this.enemyClass = enemyClass;
 
-    // Randomize wind & current directions per battle for replayability
     this.windDirRad = Math.random() * Math.PI * 2;
-    this.currentDirRad = this.windDirRad + (0.6 + Math.random() * 1.8) * (Math.random() < 0.5 ? 1 : -1);
+    this.currentDirRad =
+      this.windDirRad + (0.6 + Math.random() * 1.8) * (Math.random() < 0.5 ? 1 : -1);
 
     const preset = SEA_STATE_PRESETS[this.seaStateId];
     this.windSpeedKnots = preset.windSpeedKnots;
@@ -288,14 +384,50 @@ export class NavalBattleEngine {
     this.applySeaPresetVisuals();
 
     this.clearDynamicEntities();
-    this.spawnShips();
+    this.spawnFleets();
 
     this.phase = 'playing';
     this.elapsedSeconds = 0;
     this.playerShotsFired = 0;
     this.playerHits = 0;
     this.events = [];
-    this.pushEvent('海戰開始！注意風向與洋流，搶佔上風側舷射擊位置！', 'info');
+
+    const pSpec = SHIP_CLASS_SPECS[this.playerClass];
+    const modeSpec = FLEET_MODES[this.fleetMode];
+    const switchHint =
+      modeSpec.playerCount > 1 ? '按 Tab 或點擊船艦卡片可隨時切換兩艘戰艦！' : '掌握風向與洋流搶佔射界！';
+    this.pushEvent(`海戰開始（${modeSpec.label}・${pSpec.label}）！${switchHint}`, 'info');
+    this.emitHud();
+  }
+
+  public previewSetup(fleetMode: FleetModeId, playerClass: ShipClassId, enemyClass: ShipClassId) {
+    this.fleetMode = fleetMode;
+    this.playerClass = playerClass;
+    this.enemyClass = enemyClass;
+    if (this.phase === 'menu') {
+      this.spawnFleets();
+      this.emitHud();
+    }
+  }
+
+  public switchPlayerShip(targetIndex?: number) {
+    if (this.playerShips.length <= 1) return;
+
+    let nextIdx: number;
+    if (typeof targetIndex === 'number') {
+      if (targetIndex < 0 || targetIndex >= this.playerShips.length) return;
+      if (this.playerShips[targetIndex].sinking) return;
+      nextIdx = targetIndex;
+    } else {
+      const candidate = (this.activePlayerIndex + 1) % this.playerShips.length;
+      if (this.playerShips[candidate].sinking) return;
+      nextIdx = candidate;
+    }
+
+    if (nextIdx === this.activePlayerIndex) return;
+    this.activePlayerIndex = nextIdx;
+    this.syncAimingArcVisibility();
+    this.pushEvent(`已切換指揮：${this.activePlayer.name}`, 'info');
     this.emitHud();
   }
 
@@ -326,18 +458,21 @@ export class NavalBattleEngine {
   }
 
   public setSailLevel(level: number) {
-    if (this.player && !this.player.sinking) {
-      this.player.sailLevel = THREE.MathUtils.clamp(level, 0, 1);
+    const ship = this.activePlayer;
+    if (ship && !ship.sinking) {
+      ship.sailLevel = THREE.MathUtils.clamp(level, 0, 1);
       this.emitHud();
     }
   }
 
   public adjustSailStep(delta: number) {
+    const ship = this.activePlayer;
+    if (!ship) return;
     const steps = [0, 0.33, 0.66, 1.0];
     let bestIdx = 0;
     let bestDist = 99;
     steps.forEach((v, i) => {
-      const d = Math.abs(v - this.player.sailLevel);
+      const d = Math.abs(v - ship.sailLevel);
       if (d < bestDist) {
         bestDist = d;
         bestIdx = i;
@@ -352,23 +487,68 @@ export class NavalBattleEngine {
   }
 
   public firePlayerBroadside(side: 'port' | 'starboard' | 'auto') {
-    if (this.phase !== 'playing' || this.player.sinking) return;
+    const ship = this.activePlayer;
+    if (this.phase !== 'playing' || !ship || ship.sinking) return;
     this.audio.unlock();
 
     let chosen: 'port' | 'starboard' | null = null;
     if (side === 'auto') {
-      if (this.player.portInRange && this.player.portReloadTimer <= 0) chosen = 'port';
-      else if (this.player.starboardInRange && this.player.starboardReloadTimer <= 0) chosen = 'starboard';
-      else if (this.player.portReloadTimer <= 0) chosen = 'port';
-      else if (this.player.starboardReloadTimer <= 0) chosen = 'starboard';
+      if (ship.portInRange && ship.portReloadTimer <= 0) chosen = 'port';
+      else if (ship.starboardInRange && ship.starboardReloadTimer <= 0) chosen = 'starboard';
+      else if (ship.portReloadTimer <= 0) chosen = 'port';
+      else if (ship.starboardReloadTimer <= 0) chosen = 'starboard';
     } else {
-      if (side === 'port' && this.player.portReloadTimer <= 0) chosen = 'port';
-      if (side === 'starboard' && this.player.starboardReloadTimer <= 0) chosen = 'starboard';
+      if (side === 'port' && ship.portReloadTimer <= 0) chosen = 'port';
+      if (side === 'starboard' && ship.starboardReloadTimer <= 0) chosen = 'starboard';
     }
 
     if (chosen) {
-      this.queueBroadside(this.player, this.enemy, chosen, this.ammo);
+      const target = this.findBestBroadsideTarget(ship, chosen);
+      this.queueBroadside(ship, target, chosen, this.ammo);
     }
+  }
+
+  private getOpponents(ship: VoxelShip): VoxelShip[] {
+    return (ship.team === 'player' ? this.enemyShips : this.playerShips).filter((s) => !s.sinking);
+  }
+
+  private findNearestOpponent(ship: VoxelShip): VoxelShip | null {
+    const opps = this.getOpponents(ship);
+    if (opps.length === 0) return null;
+    let best = opps[0];
+    let bestDist = Math.hypot(best.x - ship.x, best.z - ship.z);
+    for (let i = 1; i < opps.length; i++) {
+      const d = Math.hypot(opps[i].x - ship.x, opps[i].z - ship.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = opps[i];
+      }
+    }
+    return best;
+  }
+
+  private isTargetInSideArc(ship: VoxelShip, target: VoxelShip, side: 'port' | 'starboard'): boolean {
+    if (target.sinking) return false;
+    const dx = target.x - ship.x;
+    const dz = target.z - ship.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > ship.cannonRange) return false;
+    const bearing = Math.atan2(dx, -dz);
+    const relDeg = (normalizeAngle(bearing - ship.heading) * 180) / Math.PI;
+    const centerDeg = side === 'starboard' ? 90 : -90;
+    return Math.abs(relDeg - centerDeg) <= BROADSIDE_ARC_HALF_DEG;
+  }
+
+  private findBestBroadsideTarget(ship: VoxelShip, side: 'port' | 'starboard'): VoxelShip | null {
+    const opps = this.getOpponents(ship);
+    const inArc = opps.filter((t) => this.isTargetInSideArc(ship, t, side));
+    const pool = inArc.length > 0 ? inArc : opps;
+    if (pool.length === 0) return null;
+    return pool.reduce((best, cur) =>
+      Math.hypot(cur.x - ship.x, cur.z - ship.z) < Math.hypot(best.x - ship.x, best.z - ship.z)
+        ? cur
+        : best
+    );
   }
 
   private applySeaPresetVisuals() {
@@ -386,7 +566,7 @@ export class NavalBattleEngine {
     this.projectiles = [];
     this.particles = [];
     this.pendingShots = [];
-    this.recentHits = { player: [], enemy: [] };
+    this.recentHits.clear();
     this.flashLight.intensity = 0;
     this.cameraShake = 0;
   }
@@ -398,16 +578,17 @@ export class NavalBattleEngine {
 
   private queueBroadside(
     ship: VoxelShip,
-    target: VoxelShip,
+    target: VoxelShip | null,
     side: 'port' | 'starboard',
     ammo: AmmoType
   ) {
-    if (side === 'port') ship.portReloadTimer = RELOAD_DURATION;
-    else ship.starboardReloadTimer = RELOAD_DURATION;
+    if (side === 'port') ship.portReloadTimer = ship.reloadDuration;
+    else ship.starboardReloadTimer = ship.reloadDuration;
 
-    for (let i = 0; i < 5; i++) {
+    const count = ship.spec.cannonsPerSide;
+    for (let i = 0; i < count; i++) {
       this.pendingShots.push({
-        delay: i * 0.065 + Math.random() * 0.02,
+        delay: i * 0.06 + Math.random() * 0.02,
         ship,
         target,
         side,
@@ -419,48 +600,47 @@ export class NavalBattleEngine {
 
   private fireSingleCannon(
     ship: VoxelShip,
-    target: VoxelShip,
+    target: VoxelShip | null,
     side: 'port' | 'starboard',
     ammo: AmmoType,
     cannonIndex: number
   ) {
+    if (ship.sinking) return;
     const mounts = ship.getCannonWorldPositions(side);
     const origin = mounts[cannonIndex] ?? mounts[0];
     if (!origin) return;
 
-    // Direction perpendicular to ship heading
     const sideSign = side === 'starboard' ? 1 : -1;
     let dirX = Math.cos(ship.heading) * sideSign;
     let dirZ = Math.sin(ship.heading) * sideSign;
 
-    // Smart subtle horizontal aim & ballistic elevation if target is roughly in broadside arc
-    const toTargetX = target.x - origin.x;
-    const toTargetZ = target.z - origin.z;
-    const horizDist = Math.hypot(toTargetX, toTargetZ);
-    const muzzleSpeed = ammo === 'round' ? 56 : 48;
+    const muzzleSpeed = ammo === 'round' ? 58 : 50;
     const gravity = 16.5;
 
-    let targetDist = Math.min(CANNON_RANGE * 0.82, 74);
-    const inArc = side === 'port' ? ship.portInRange : ship.starboardInRange;
-    if (inArc && horizDist > 8 && horizDist < CANNON_RANGE * 1.15) {
-      // Lead target slightly based on flight time
-      const flightT = horizDist / muzzleSpeed;
-      const leadX = target.x + target.vx * flightT * 0.65 - origin.x;
-      const leadZ = target.z + target.vz * flightT * 0.65 - origin.z;
-      const leadLen = Math.hypot(leadX, leadZ);
-      if (leadLen > 1) {
-        dirX = leadX / leadLen;
-        dirZ = leadZ / leadLen;
-        targetDist = leadLen;
+    let targetDist = Math.min(ship.cannonRange * 0.8, 78);
+    if (target && !target.sinking && this.isTargetInSideArc(ship, target, side)) {
+      const horizDist = Math.hypot(target.x - origin.x, target.z - origin.z);
+      if (horizDist > 8 && horizDist < ship.cannonRange * 1.15) {
+        const flightT = horizDist / muzzleSpeed;
+        const leadX = target.x + target.vx * flightT * 0.65 - origin.x;
+        const leadZ = target.z + target.vz * flightT * 0.65 - origin.z;
+        const leadLen = Math.hypot(leadX, leadZ);
+        if (leadLen > 1) {
+          dirX = leadX / leadLen;
+          dirZ = leadZ / leadLen;
+          targetDist = leadLen;
+        }
       }
     }
 
-    // Solve elevation angle for horizontal range: R = v^2 * sin(2*theta) / g
-    const sin2Theta = THREE.MathUtils.clamp((targetDist * gravity) / (muzzleSpeed * muzzleSpeed), 0.06, 0.92);
+    const sin2Theta = THREE.MathUtils.clamp(
+      (targetDist * gravity) / (muzzleSpeed * muzzleSpeed),
+      0.06,
+      0.92
+    );
     const elevRad = 0.5 * Math.asin(sin2Theta);
 
-    // Smoothbore spread + wave roll perturbation
-    const spreadYaw = (Math.random() - 0.5) * (ship.id === 'player' ? 0.055 : 0.085);
+    const spreadYaw = (Math.random() - 0.5) * (ship.team === 'player' ? 0.055 : 0.085);
     const spreadElev = (Math.random() - 0.5) * 0.038 + ship.smoothRoll * 0.12 * sideSign;
 
     const cosY = Math.cos(spreadYaw);
@@ -482,7 +662,6 @@ export class NavalBattleEngine {
     if (ammo === 'round') {
       mesh = new THREE.Mesh(this.roundBallGeo, this.roundBallMat);
     } else {
-      // Chain shot: twin balls linked by a glowing iron chain bar
       const grp = new THREE.Group();
       const b1 = new THREE.Mesh(this.roundBallGeo, this.roundBallMat);
       const b2 = new THREE.Mesh(this.roundBallGeo, this.roundBallMat);
@@ -502,27 +681,26 @@ export class NavalBattleEngine {
 
     this.projectiles.push({
       mesh,
-      owner: ship.id,
+      ownerTeam: ship.team,
+      ownerUid: ship.uid,
       ammo,
+      damageMult: ship.spec.damageMult,
       pos: origin.clone(),
       vel,
       age: 0,
     });
 
-    if (ship.id === 'player') this.playerShotsFired++;
+    if (ship.team === 'player') this.playerShotsFired++;
 
-    // Muzzle smoke + flash
     this.spawnSmokeBurst(origin, new THREE.Vector3(aimX * 4, 1.4, aimZ * 4));
     const camDist = this.camera.position.distanceTo(origin);
-    this.audio.playCannonFire(Math.max(0.15, 1 - camDist / 240));
+    this.audio.playCannonFire(Math.max(0.15, 1 - camDist / 260));
   }
 
   private spawnSmokeBurst(pos: THREE.Vector3, dirVel: THREE.Vector3) {
-    // Dynamic warm muzzle flash illumination
     this.flashLight.position.copy(pos);
     this.flashLight.intensity = Math.max(this.flashLight.intensity, 18);
 
-    // Bright white-yellow inner flash core + outer orange muzzle fireball
     const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff8d6, transparent: true, opacity: 1.0 });
     const core = new THREE.Mesh(this.smokeGeo, coreMat);
     core.position.copy(pos);
@@ -590,7 +768,6 @@ export class NavalBattleEngine {
       });
     }
 
-    // Expanding powder smoke puff drifting with wind
     const windVx = Math.sin(this.windDirRad) * this.windSpeedKnots * 0.25;
     const windVz = -Math.cos(this.windDirRad) * this.windSpeedKnots * 0.25;
     for (let i = 0; i < 2; i++) {
@@ -621,44 +798,34 @@ export class NavalBattleEngine {
     }
   }
 
-  /**
-   * Impact explosion scaling dynamically with recent hit count on the target ship:
-   * 1 hit = compact sparks & small blast; 2-5+ hits = massive multi-layered fireball,
-   * shockwave ring, dense sparks shower, dark smoke plume & camera shake!
-   */
   private spawnImpactExplosion(
     pos: THREE.Vector3,
     impactVel: THREE.Vector3,
-    targetId: 'player' | 'enemy',
+    target: VoxelShip,
     hitHull: boolean
   ) {
-    // Track rolling salvo hits within 1.35s window
-    const list = this.recentHits[targetId].filter((t) => this.simTime - t < 1.35);
+    const prev = this.recentHits.get(target.uid) ?? [];
+    const list = prev.filter((t) => this.simTime - t < 1.35);
     list.push(this.simTime);
-    this.recentHits[targetId] = list;
+    this.recentHits.set(target.uid, list);
     const hitCount = list.length;
 
-    // Scale intensity: 1 hit => ~0.72, 2 hits => ~1.14, 3 hits => ~1.56, 5 hits => ~2.4
     const baseMult = hitHull ? 1.0 : 0.72;
     const intensity = Math.min(2.6, (0.72 + (hitCount - 1) * 0.42) * baseMult);
 
-    // Dynamic explosion light
     this.flashLight.position.copy(pos);
     this.flashLight.intensity = Math.max(this.flashLight.intensity, 18 * intensity);
 
-    // Subtle camera shake when heavy hits land
-    if (targetId === 'player' || hitCount >= 2) {
-      const shakeBoost = (targetId === 'player' ? 0.32 : 0.16) * intensity;
+    if (target.uid === this.activePlayer?.uid || hitCount >= 2) {
+      const shakeBoost = (target.uid === this.activePlayer?.uid ? 0.32 : 0.16) * intensity;
       this.cameraShake = Math.min(1.4, this.cameraShake + shakeBoost);
     }
 
-    // Play deep explosion boom on hull or multi-hit impacts
     const camDist = this.camera.position.distanceTo(pos);
     if (hitHull || hitCount >= 2) {
       this.audio.playExplosion(Math.max(0.15, 1 - camDist / 260), intensity);
     }
 
-    // 1) Multi-layered fireball core (scales with hitCount)
     const fireColors = [0xfff8d6, 0xffb703, 0xfb5607, 0xd62828];
     const fireballLayers = Math.min(5, 1 + Math.floor(hitCount * 0.85));
     for (let i = 0; i < fireballLayers; i++) {
@@ -691,7 +858,6 @@ export class NavalBattleEngine {
       });
     }
 
-    // 2) Glowing shockwave ring on multi-hit blasts (hitCount >= 2)
     if (hitCount >= 2) {
       const ringMat = new THREE.MeshBasicMaterial({
         color: 0xffc300,
@@ -717,7 +883,6 @@ export class NavalBattleEngine {
       });
     }
 
-    // 3) Fiery sparks shower (more hits => dramatically larger & wider spark shower)
     const sparkCount = Math.min(34, Math.round(7 + hitCount * 6));
     const sparkPalette = [0xfff5c0, 0xffd166, 0xff9f1c, 0xf95738];
     const bounceDir = impactVel.clone().normalize().multiplyScalar(-0.4);
@@ -752,7 +917,6 @@ export class NavalBattleEngine {
       });
     }
 
-    // 4) Dark scorch blast smoke drifting with wind
     const windVx = Math.sin(this.windDirRad) * this.windSpeedKnots * 0.22;
     const windVz = -Math.cos(this.windDirRad) * this.windSpeedKnots * 0.22;
     const smokeCount = Math.min(6, 2 + Math.floor(hitCount * 0.8));
@@ -788,15 +952,10 @@ export class NavalBattleEngine {
       });
     }
 
-    // 5) Spray jagged wooden splinters bursting out from the damaged hull!
     this.spawnWoodSplinters(pos, impactVel, hitCount);
   }
 
-  private spawnWoodSplinters(
-    pos: THREE.Vector3,
-    impactVel: THREE.Vector3,
-    hitCount: number
-  ) {
+  private spawnWoodSplinters(pos: THREE.Vector3, impactVel: THREE.Vector3, hitCount: number) {
     const splinterColors = [0x8c5a32, 0xb88b58, 0x5c3a21, 0xd4a373, 0x3b2618];
     const count = Math.min(26, 8 + hitCount * 4);
     const outDir = impactVel.clone().normalize().multiplyScalar(-0.35);
@@ -847,7 +1006,7 @@ export class NavalBattleEngine {
 
   private spawnWaterSplash(pos: THREE.Vector3) {
     const camDist = this.camera.position.distanceTo(pos);
-    this.audio.playWaterSplash(Math.max(0.1, 1 - camDist / 240));
+    this.audio.playWaterSplash(Math.max(0.1, 1 - camDist / 260));
 
     for (let i = 0; i < 5; i++) {
       const mat = new THREE.MeshStandardMaterial({
@@ -904,8 +1063,9 @@ export class NavalBattleEngine {
 
   private spawnWake(ship: VoxelShip) {
     if (ship.sinking || Math.abs(ship.waterSpeed) < 1.2) return;
-    const sternX = ship.x - Math.sin(ship.heading) * 8.2;
-    const sternZ = ship.z + Math.cos(ship.heading) * 8.2;
+    const sternDist = 8.2 * ship.spec.scale;
+    const sternX = ship.x - Math.sin(ship.heading) * sternDist;
+    const sternZ = ship.z + Math.cos(ship.heading) * sternDist;
     const y = this.ocean.getHeight(sternX, sternZ, this.simTime) + 0.14;
 
     const mat = new THREE.MeshBasicMaterial({
@@ -917,6 +1077,7 @@ export class NavalBattleEngine {
     });
     const w = new THREE.Mesh(this.wakeGeo, mat);
     w.rotation.x = -Math.PI / 2;
+    w.scale.setScalar(ship.spec.scale);
     w.position.set(sternX, y, sternZ);
     this.scene.add(w);
     this.particles.push({
@@ -930,28 +1091,55 @@ export class NavalBattleEngine {
     });
   }
 
-  private updateShipPhysics(ship: VoxelShip, other: VoxelShip, dt: number) {
-    // Cooldowns
+  private checkBattleEndAndSwitch(sunkShip: VoxelShip) {
+    const alivePlayers = this.playerShips.filter((s) => !s.sinking);
+    const aliveEnemies = this.enemyShips.filter((s) => !s.sinking);
+
+    if (sunkShip.team === 'enemy') {
+      if (aliveEnemies.length === 0) {
+        this.phase = 'victory';
+        this.pushEvent('敵方艦隊全滅！我方贏得這場帆船海戰勝利！', 'hit');
+      } else {
+        this.pushEvent(`擊沉 ${sunkShip.name}！尚餘 ${aliveEnemies.length} 艘敵艦！`, 'hit');
+      }
+    } else {
+      if (alivePlayers.length === 0) {
+        this.phase = 'defeat';
+        this.pushEvent('我方戰艦全數沉沒！重整旗鼓再戰一場！', 'danger');
+      } else {
+        // Automatically switch control to surviving allied ship if active ship sank
+        if (this.activePlayer.uid === sunkShip.uid) {
+          const survivorIdx = this.playerShips.findIndex((s) => !s.sinking);
+          if (survivorIdx >= 0) {
+            this.activePlayerIndex = survivorIdx;
+            this.syncAimingArcVisibility();
+            this.pushEvent(
+              `${sunkShip.name} 沉沒！自動接管指揮：${this.playerShips[survivorIdx].name}`,
+              'danger'
+            );
+          }
+        } else {
+          this.pushEvent(`僚艦 ${sunkShip.name} 沉沒！`, 'danger');
+        }
+      }
+    }
+    this.emitHud();
+  }
+
+  private updateShipPhysics(ship: VoxelShip, allShips: VoxelShip[], dt: number) {
     if (ship.portReloadTimer > 0) ship.portReloadTimer = Math.max(0, ship.portReloadTimer - dt);
     if (ship.starboardReloadTimer > 0)
       ship.starboardReloadTimer = Math.max(0, ship.starboardReloadTimer - dt);
 
-    // Flooding gradually drains hull if severe
     if (!ship.sinking && ship.flooding > 25) {
-      ship.hullHp = Math.max(0, ship.hullHp - (ship.flooding - 25) * 0.022 * dt);
+      ship.hullHp = Math.max(0, ship.hullHp - (ship.flooding - 25) * 0.025 * dt);
     }
 
     if (ship.hullHp <= 0 && !ship.sinking) {
       ship.sinking = true;
       ship.sailLevel = 0;
-      if (ship.id === 'enemy') {
-        this.phase = 'victory';
-        this.pushEvent('敵艦進水傾覆！我方贏得這場帆船海戰勝利！', 'hit');
-      } else {
-        this.phase = 'defeat';
-        this.pushEvent('無畏號船體重創沉沒！重整旗鼓再戰一場！', 'danger');
-      }
-      this.emitHud();
+      ship.setShowAimingArcs(false);
+      this.checkBattleEndAndSwitch(ship);
     }
 
     if (ship.sinking) {
@@ -964,28 +1152,25 @@ export class NavalBattleEngine {
     ship.pointOfSail = windRes.pointOfSail;
     ship.windEfficiency = windRes.efficiency;
 
-    // Effective sail thrust depends on wind speed, polar efficiency, sail trim, and sail integrity
+    // Effective sail thrust scaled by ship class speedMult!
     const sailHealthFactor = 0.28 + 0.72 * (ship.sailHp / ship.maxSailHp);
     const floodDragFactor = 1 - (ship.flooding / 100) * 0.32;
-    const maxWaterSpeed = (this.windSpeedKnots * 0.56) * sailHealthFactor * floodDragFactor;
-    const targetWaterSpeed = ship.sinking
-      ? 0
-      : maxWaterSpeed * ship.sailLevel * windRes.efficiency;
+    const maxWaterSpeed =
+      this.windSpeedKnots * 0.56 * ship.spec.speedMult * sailHealthFactor * floodDragFactor;
+    const targetWaterSpeed = ship.sinking ? 0 : maxWaterSpeed * ship.sailLevel * windRes.efficiency;
 
-    // Inertia acceleration / water drag
-    const accelRate = targetWaterSpeed > ship.waterSpeed ? 0.65 : 0.95;
+    const accelRate = (targetWaterSpeed > ship.waterSpeed ? 0.65 : 0.95) * ship.spec.turnMult;
     ship.waterSpeed += (targetWaterSpeed - ship.waterSpeed) * Math.min(1, dt * accelRate);
 
-    // Rudder turning rate: depends on water flow past rudder + battle sails agility bonus
-    const steerageFactor = THREE.MathUtils.clamp(Math.abs(ship.waterSpeed) / 3.8, 0.28, 1.15);
+    // Rudder turning rate scaled by ship class turnMult (Small nimble, Large heavy)!
+    const steerageFactor = THREE.MathUtils.clamp(Math.abs(ship.waterSpeed) / 3.8, 0.3, 1.15);
     const agilityBonus = ship.sailLevel <= 0.68 ? 1.15 : 0.92;
     const targetTurnVel = ship.sinking
       ? 0
-      : ship.rudder * 0.58 * steerageFactor * agilityBonus;
+      : ship.rudder * 0.58 * ship.spec.turnMult * steerageFactor * agilityBonus;
     ship.turnVelocity += (targetTurnVel - ship.turnVelocity) * Math.min(1, dt * 3.2);
     ship.heading = normalizeAngle(ship.heading + ship.turnVelocity * dt);
 
-    // Combine ship forward velocity through water + Ocean Current drift vector!
     const currentMs = this.currentSpeedKnots * 0.5144;
     const curVx = Math.sin(this.currentDirRad) * currentMs;
     const curVz = -Math.cos(this.currentDirRad) * currentMs;
@@ -996,8 +1181,7 @@ export class NavalBattleEngine {
     ship.x += ship.vx * dt;
     ship.z += ship.vz * dt;
 
-    // Keep within soft 360m battle arena radius so ships never drift to infinity
-    const arenaLimit = 340;
+    const arenaLimit = 360;
     const distFromOrigin = Math.hypot(ship.x, ship.z);
     if (distFromOrigin > arenaLimit) {
       const pull = (distFromOrigin - arenaLimit) * 0.4;
@@ -1005,17 +1189,21 @@ export class NavalBattleEngine {
       ship.z -= (ship.z / distFromOrigin) * pull * dt;
     }
 
-    // Simple elastic ship-to-ship collision avoidance
-    const dx = ship.x - other.x;
-    const dz = ship.z - other.z;
-    const sep = Math.hypot(dx, dz);
-    if (sep > 0.01 && sep < 15.5) {
-      const push = (15.5 - sep) * 0.5;
-      ship.x += (dx / sep) * push;
-      ship.z += (dz / sep) * push;
+    // Ship-to-ship collision separation across all ships
+    for (const other of allShips) {
+      if (other.uid === ship.uid) continue;
+      const dx = ship.x - other.x;
+      const dz = ship.z - other.z;
+      const sep = Math.hypot(dx, dz);
+      const minSep = (ship.spec.collisionRadius + other.spec.collisionRadius) * 0.55;
+      if (sep > 0.01 && sep < minSep) {
+        const push = (minSep - sep) * 0.45;
+        ship.x += (dx / sep) * push;
+        ship.z += (dz / sep) * push;
+      }
     }
 
-    // 4-point Ocean Buoyancy (from Ocean_Community_Next_Gen Buoyancy.cs)
+    // 4-point Ocean Buoyancy
     const beamWindStrength = Math.abs(Math.sin(windRes.relativeWindRad));
     const windHeelRad =
       windRes.heelSign * beamWindStrength * ship.sailLevel * (this.windSpeedKnots / 30) * 0.16;
@@ -1026,8 +1214,8 @@ export class NavalBattleEngine {
       ship.heading,
       this.simTime,
       this.ocean.waves,
-      7.2,
-      2.6,
+      7.2 * ship.spec.scale,
+      2.6 * ship.spec.scale,
       windHeelRad,
       ship.flooding / 100,
       ship.sinkDepth
@@ -1038,21 +1226,10 @@ export class NavalBattleEngine {
     ship.smoothPitch += (pose.pitch - ship.smoothPitch) * lerp;
     ship.smoothRoll += (pose.roll - ship.smoothRoll) * lerp;
 
-    // Check if `other` is within Port or Starboard broadside firing arcs
-    const toOtherX = other.x - ship.x;
-    const toOtherZ = other.z - ship.z;
-    const distToOther = Math.hypot(toOtherX, toOtherZ);
-    const bearingToOther = Math.atan2(toOtherX, -toOtherZ);
-    const relBearingDeg = (normalizeAngle(bearingToOther - ship.heading) * 180) / Math.PI;
-
-    ship.starboardInRange =
-      !other.sinking &&
-      distToOther <= CANNON_RANGE &&
-      Math.abs(relBearingDeg - 90) <= BROADSIDE_ARC_HALF_DEG;
-    ship.portInRange =
-      !other.sinking &&
-      distToOther <= CANNON_RANGE &&
-      Math.abs(relBearingDeg + 90) <= BROADSIDE_ARC_HALF_DEG;
+    // Broadside arc check against ANY living opposing ship
+    const opps = this.getOpponents(ship);
+    ship.starboardInRange = opps.some((opp) => this.isTargetInSideArc(ship, opp, 'starboard'));
+    ship.portInRange = opps.some((opp) => this.isTargetInSideArc(ship, opp, 'port'));
 
     ship.updateVisuals(dt, this.windDirRad, this.simTime);
   }
@@ -1075,9 +1252,13 @@ export class NavalBattleEngine {
         p.mesh.rotation.z += dt * 12;
       }
 
-      // Check hit against opposing ship
-      const target = p.owner === 'player' ? this.enemy : this.player;
-      if (!target.sinking) {
+      // Check hit against all living opposing ships
+      const targets = (p.ownerTeam === 'player' ? this.enemyShips : this.playerShips).filter(
+        (s) => !s.sinking
+      );
+      let didHit = false;
+
+      for (const target of targets) {
         const localPt = target.hullGroup.worldToLocal(p.pos.clone());
         const hitHull =
           Math.abs(localPt.x) < 3.4 &&
@@ -1091,39 +1272,41 @@ export class NavalBattleEngine {
           localPt.y < 19.5;
 
         if (hitHull || hitSails) {
-          if (p.owner === 'player') this.playerHits++;
+          didHit = true;
+          if (p.ownerTeam === 'player') this.playerHits++;
 
           const camDist = this.camera.position.distanceTo(p.pos);
-          this.audio.playWoodHit(Math.max(0.15, 1 - camDist / 240));
-          this.spawnImpactExplosion(p.pos, p.vel, target.id, hitHull);
+          this.audio.playWoodHit(Math.max(0.15, 1 - camDist / 260));
+          this.spawnImpactExplosion(p.pos, p.vel, target, hitHull);
 
           if (p.ammo === 'round') {
-            const dmg = hitHull ? 5.8 : 2.6;
+            const dmg = (hitHull ? 6.0 : 2.8) * p.damageMult;
             target.hullHp = Math.max(0, target.hullHp - dmg);
-            target.sailHp = Math.max(10, target.sailHp - (hitSails ? 3.5 : 0.8));
+            target.sailHp = Math.max(10, target.sailHp - (hitSails ? 3.8 : 0.9) * p.damageMult);
             const broken = target.applyBlockDamage(p.pos, hitHull ? 3 : 1);
             this.spawnWoodDebris(broken);
-            if (p.owner === 'player' && hitHull && Math.random() < 0.35) {
-              this.pushEvent(`實心彈貫穿敵艦船體！木塊碎裂進水`, 'hit');
+            if (p.ownerTeam === 'player' && hitHull && Math.random() < 0.25) {
+              this.pushEvent(`實心彈命中 ${target.name}！木塊碎裂進水`, 'hit');
             }
           } else {
-            // Chain shot shreds sails
-            target.sailHp = Math.max(10, target.sailHp - (hitSails ? 9.5 : 5.5));
-            target.hullHp = Math.max(0, target.hullHp - 1.8);
+            target.sailHp = Math.max(10, target.sailHp - (hitSails ? 10.5 : 6.0) * p.damageMult);
+            target.hullHp = Math.max(0, target.hullHp - 1.8 * p.damageMult);
             const broken = target.applyBlockDamage(p.pos, 1);
             this.spawnWoodDebris(broken);
-            if (p.owner === 'player' && Math.random() < 0.4) {
-              this.pushEvent(`鏈彈撕裂敵艦風帆！敵船航速下降`, 'hit');
+            if (p.ownerTeam === 'player' && Math.random() < 0.28) {
+              this.pushEvent(`鏈彈撕裂 ${target.name} 風帆！航速下降`, 'hit');
             }
           }
-
-          this.scene.remove(p.mesh);
-          this.projectiles.splice(i, 1);
-          continue;
+          break;
         }
       }
 
-      // Check ocean surface splash
+      if (didHit) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
       const waterY = this.ocean.getHeight(p.pos.x, p.pos.z, this.simTime);
       if (p.pos.y <= waterY || p.age > 6.5) {
         if (p.pos.y <= waterY) {
@@ -1169,7 +1352,6 @@ export class NavalBattleEngine {
       }
     }
 
-    // Decay dynamic muzzle/explosion flash light
     if (this.flashLight.intensity > 0.05) {
       this.flashLight.intensity *= Math.max(0, 1 - dt * 16);
     } else {
@@ -1178,41 +1360,51 @@ export class NavalBattleEngine {
   }
 
   private updateCamera(dt: number) {
-    if (!this.player) return;
-    const targetPos = new THREE.Vector3(this.player.x, this.player.smoothY + 3.5, this.player.z);
+    const focus = this.activePlayer;
+    if (!focus) return;
+    const targetPos = new THREE.Vector3(focus.x, focus.smoothY + 3.5, focus.z);
 
     if (this.cameraMode === 'tactical') {
-      // Elevated overview framing both ships
-      const midX = (this.player.x + this.enemy.x) * 0.5;
-      const midZ = (this.player.z + this.enemy.z) * 0.5;
-      const sep = Math.hypot(this.player.x - this.enemy.x, this.player.z - this.enemy.z);
-      const height = THREE.MathUtils.clamp(sep * 0.72 + 48, 65, 195);
+      const living = this.allShips.filter((s) => !s.sinking);
+      const pool = living.length > 0 ? living : this.allShips;
+      let sumX = 0;
+      let sumZ = 0;
+      for (const s of pool) {
+        sumX += s.x;
+        sumZ += s.z;
+      }
+      const midX = sumX / pool.length;
+      const midZ = sumZ / pool.length;
+      let maxSpread = 40;
+      for (const s of pool) {
+        maxSpread = Math.max(maxSpread, Math.hypot(s.x - midX, s.z - midZ) * 2);
+      }
+      const height = THREE.MathUtils.clamp(maxSpread * 0.72 + 52, 70, 225);
       const desired = new THREE.Vector3(midX, height, midZ + height * 0.42);
       this.camera.position.lerp(desired, Math.min(1, dt * 4));
       this.camera.lookAt(midX, 2, midZ);
     } else if (this.cameraMode === 'deck') {
-      // Dramatic quarterdeck captain perspective
-      const backX = this.player.x - Math.sin(this.player.heading) * 14;
-      const backZ = this.player.z + Math.cos(this.player.heading) * 14;
-      const desired = new THREE.Vector3(backX, this.player.smoothY + 8.5, backZ);
+      const distBack = 14 * focus.spec.scale;
+      const backX = focus.x - Math.sin(focus.heading) * distBack;
+      const backZ = focus.z + Math.cos(focus.heading) * distBack;
+      const desired = new THREE.Vector3(backX, focus.smoothY + 8.5 * focus.spec.scale, backZ);
       this.camera.position.lerp(desired, Math.min(1, dt * 6));
-      const lookX = this.player.x + Math.sin(this.player.heading) * 38;
-      const lookZ = this.player.z - Math.cos(this.player.heading) * 38;
-      this.camera.lookAt(lookX, this.player.smoothY + 4, lookZ);
+      const lookX = focus.x + Math.sin(focus.heading) * 38;
+      const lookZ = focus.z - Math.cos(focus.heading) * 38;
+      this.camera.lookAt(lookX, focus.smoothY + 4, lookZ);
     } else {
-      // Orbiting 3rd-person follow camera
-      const yaw = this.player.heading + this.orbitYaw;
-      const horiz = Math.cos(this.orbitPitch) * this.orbitDist;
+      const yaw = focus.heading + this.orbitYaw;
+      const scaledDist = this.orbitDist * (0.85 + focus.spec.scale * 0.15);
+      const horiz = Math.cos(this.orbitPitch) * scaledDist;
       const desired = new THREE.Vector3(
-        this.player.x - Math.sin(yaw) * horiz,
-        Math.max(4, this.player.smoothY + Math.sin(this.orbitPitch) * this.orbitDist + 4),
-        this.player.z + Math.cos(yaw) * horiz
+        focus.x - Math.sin(yaw) * horiz,
+        Math.max(4, focus.smoothY + Math.sin(this.orbitPitch) * scaledDist + 4),
+        focus.z + Math.cos(yaw) * horiz
       );
       this.camera.position.lerp(desired, Math.min(1, dt * 6));
       this.camera.lookAt(targetPos);
     }
 
-    // Subtle explosion camera shake
     if (this.cameraShake > 0.01) {
       this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
       this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.8;
@@ -1222,18 +1414,35 @@ export class NavalBattleEngine {
   }
 
   private handleInput(dt: number) {
-    if (this.phase !== 'playing' || this.player.sinking) return;
+    const ship = this.activePlayer;
+    if (this.phase !== 'playing' || !ship || ship.sinking) return;
 
     let rudderTarget = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touchRudder < 0) rudderTarget -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touchRudder > 0) rudderTarget += 1;
 
     if (rudderTarget !== 0) {
-      this.player.rudder = THREE.MathUtils.clamp(this.player.rudder + rudderTarget * dt * 2.2, -1, 1);
+      ship.rudder = THREE.MathUtils.clamp(ship.rudder + rudderTarget * dt * 2.2, -1, 1);
     } else {
-      // Smooth auto-center rudder gently
-      this.player.rudder *= Math.max(0, 1 - dt * 2.8);
-      if (Math.abs(this.player.rudder) < 0.02) this.player.rudder = 0;
+      ship.rudder *= Math.max(0, 1 - dt * 2.8);
+      if (Math.abs(ship.rudder) < 0.02) ship.rudder = 0;
+    }
+  }
+
+  private runAiForShip(ship: VoxelShip, dt: number) {
+    if (ship.sinking) return;
+    const ctrl = this.aiControllers.get(ship.uid);
+    const target = this.findNearestOpponent(ship);
+    if (!ctrl || !target) return;
+
+    // Allied wingman fights at veteran competence so it's a helpful teammate!
+    const aiDiff: Difficulty = ship.team === 'player' ? 'veteran' : this.difficulty;
+    const cmd = ctrl.decide(ship, target, this.windDirRad, aiDiff, dt);
+    ship.rudder += (cmd.rudder - ship.rudder) * Math.min(1, dt * 3.0);
+    ship.sailLevel += (cmd.sailLevel - ship.sailLevel) * Math.min(1, dt * 2.5);
+    if (cmd.fireSide) {
+      const fireTarget = this.findBestBroadsideTarget(ship, cmd.fireSide);
+      this.queueBroadside(ship, fireTarget, cmd.fireSide, cmd.ammo);
     }
   }
 
@@ -1243,34 +1452,31 @@ export class NavalBattleEngine {
     this.lastFrameMs = nowMs;
     this.simTime += dt;
 
+    const all = this.allShips;
+
     if (this.phase === 'playing') {
       this.elapsedSeconds += dt;
-      // Gentle realistic wind shift over time (+/- 0.8 deg/sec slow oscillation)
       this.windDirRad += Math.sin(this.simTime * 0.06) * 0.004 * dt;
 
       this.handleInput(dt);
 
-      // Enemy AI
-      const aiCmd = this.ai.decide(
-        this.enemy,
-        this.player,
-        this.windDirRad,
-        this.difficulty,
-        dt
-      );
-      this.enemy.rudder += (aiCmd.rudder - this.enemy.rudder) * Math.min(1, dt * 3.0);
-      this.enemy.sailLevel += (aiCmd.sailLevel - this.enemy.sailLevel) * Math.min(1, dt * 2.5);
-      if (aiCmd.fireSide) {
-        this.queueBroadside(this.enemy, this.player, aiCmd.fireSide, aiCmd.ammo);
+      // Inactive allied player ships are piloted by AI wingman!
+      this.playerShips.forEach((s, idx) => {
+        if (idx !== this.activePlayerIndex) {
+          this.runAiForShip(s, dt);
+        }
+      });
+
+      // All enemy ships piloted by enemy AI
+      for (const e of this.enemyShips) {
+        this.runAiForShip(e, dt);
       }
     } else {
-      // Menu showcase gentle sailing orbit
       this.orbitYaw += dt * 0.14;
-      this.player.sailLevel = 0.66;
-      this.enemy.sailLevel = 0.66;
+      for (const s of all) s.sailLevel = 0.66;
     }
 
-    // Process staggered broadside cannon queue
+    // Staggered broadside cannon queue
     for (let i = this.pendingShots.length - 1; i >= 0; i--) {
       const s = this.pendingShots[i];
       s.delay -= dt;
@@ -1280,26 +1486,25 @@ export class NavalBattleEngine {
       }
     }
 
-    this.updateShipPhysics(this.player, this.enemy, dt);
-    this.updateShipPhysics(this.enemy, this.player, dt);
+    for (const s of all) {
+      this.updateShipPhysics(s, all, dt);
+    }
+
     this.updateProjectiles(dt);
     this.updateParticles(dt);
 
-    // Spawn foamy ship wakes
     this.wakeTimer += dt;
     if (this.wakeTimer >= 0.16) {
       this.wakeTimer = 0;
-      this.spawnWake(this.player);
-      this.spawnWake(this.enemy);
+      for (const s of all) this.spawnWake(s);
     }
 
-    const midX = (this.player.x + this.enemy.x) * 0.5;
-    const midZ = (this.player.z + this.enemy.z) * 0.5;
+    const focus = this.activePlayer;
     this.ocean.update(
       this.simTime,
       dt,
-      midX,
-      midZ,
+      focus?.x ?? 0,
+      focus?.z ?? 0,
       this.currentDirRad,
       this.currentSpeedKnots
     );
@@ -1308,7 +1513,6 @@ export class NavalBattleEngine {
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
 
-    // Emit HUD snapshot at ~12Hz to keep React ultra-smooth
     this.hudEmitTimer += dt;
     if (this.hudEmitTimer >= 0.08) {
       this.hudEmitTimer = 0;
@@ -1317,11 +1521,22 @@ export class NavalBattleEngine {
   };
 
   private emitHud() {
-    const dist = Math.round(Math.hypot(this.player.x - this.enemy.x, this.player.z - this.enemy.z));
+    const active = this.activePlayer;
+    if (!active) return;
+    const nearestEnemy = this.findNearestOpponent(active) ?? this.enemyShips[0];
+    const dist = nearestEnemy
+      ? Math.round(Math.hypot(active.x - nearestEnemy.x, active.z - nearestEnemy.z))
+      : 0;
+
     this.onHudUpdate({
       phase: this.phase,
-      player: this.player.getTelemetry(),
-      enemy: this.enemy.getTelemetry(),
+      fleetMode: this.fleetMode,
+      playerClass: this.playerClass,
+      enemyClass: this.enemyClass,
+      activePlayerIndex: this.activePlayerIndex,
+      player: active.getTelemetry(),
+      playerShips: this.playerShips.map((s) => s.getTelemetry()),
+      enemyShips: this.enemyShips.map((s) => s.getTelemetry()),
       windDirDeg: Math.round(normalizeDeg((this.windDirRad * 180) / Math.PI)),
       windSpeedKnots: Math.round(this.windSpeedKnots * 10) / 10,
       currentDirDeg: Math.round(normalizeDeg((this.currentDirRad * 180) / Math.PI)),
@@ -1346,6 +1561,9 @@ export class NavalBattleEngine {
     else if (e.code === 'Space') {
       e.preventDefault();
       this.firePlayerBroadside('auto');
+    } else if (e.code === 'Tab') {
+      e.preventDefault();
+      this.switchPlayerShip();
     } else if (e.code === 'Digit1') this.setAmmo('round');
     else if (e.code === 'Digit2') this.setAmmo('chain');
     else if (e.code === 'KeyC') this.cycleCameraMode();
@@ -1376,7 +1594,7 @@ export class NavalBattleEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    this.orbitDist = THREE.MathUtils.clamp(this.orbitDist + e.deltaY * 0.04, 24, 120);
+    this.orbitDist = THREE.MathUtils.clamp(this.orbitDist + e.deltaY * 0.04, 24, 130);
   };
 
   private onResize = () => {

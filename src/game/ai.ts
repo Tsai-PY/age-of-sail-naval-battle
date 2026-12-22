@@ -1,6 +1,6 @@
 import { AmmoType, Difficulty } from './types';
 import { normalizeAngle } from './physics';
-import { CANNON_RANGE, VoxelShip } from './voxelShip';
+import { VoxelShip } from './voxelShip';
 
 export interface AiDecision {
   rudder: number;
@@ -70,7 +70,7 @@ export class EnemyCaptainAI {
 
     // Broadside firing decision
     let fireSide: 'port' | 'starboard' | null = null;
-    const fireThresholdDist = difficulty === 'novice' ? CANNON_RANGE * 0.85 : CANNON_RANGE * 0.96;
+    const fireThresholdDist = difficulty === 'novice' ? ai.cannonRange * 0.85 : ai.cannonRange * 0.96;
 
     if (dist <= fireThresholdDist) {
       if (ai.starboardInRange && ai.starboardReloadTimer <= 0) {
@@ -85,11 +85,12 @@ export class EnemyCaptainAI {
       fireSide = null;
     }
 
-    // Ammo choice: Admiral uses chain shot when player sails are healthy & fast
+    // Ammo choice: Admiral uses chain shot when target sails are healthy & fast
     let ammo: AmmoType = 'round';
-    if (difficulty === 'admiral' && target.sailHp > 55 && dist > 75) {
+    const targetSailPct = target.sailHp / target.maxSailHp;
+    if (difficulty === 'admiral' && targetSailPct > 0.55 && dist > 75) {
       ammo = 'chain';
-    } else if (difficulty === 'veteran' && target.sailHp > 75 && dist > 85 && Math.random() < 0.4) {
+    } else if (difficulty === 'veteran' && targetSailPct > 0.75 && dist > 85 && Math.random() < 0.4) {
       ammo = 'chain';
     }
 

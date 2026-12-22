@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
+  ArrowLeftRight,
   Camera,
   Compass,
   Crosshair,
@@ -16,9 +17,13 @@ import {
 import { NavalBattleEngine } from './game/engine';
 import {
   Difficulty,
+  FLEET_MODES,
+  FleetModeId,
   HudSnapshot,
   SEA_STATE_PRESETS,
+  SHIP_CLASS_SPECS,
   SeaStateId,
+  ShipClassId,
 } from './game/types';
 
 function NauticalCompassRose({
@@ -87,12 +92,18 @@ const DIFFICULTY_OPTIONS: { id: Difficulty; label: string; desc: string }[] = [
   { id: 'admiral', label: '傳奇提督', desc: '善用搶風與鏈彈' },
 ];
 
+const SHIP_CLASS_LIST: ShipClassId[] = ['small', 'medium', 'large'];
+const FLEET_MODE_LIST: FleetModeId[] = ['1v1', '2v2', '2v1', '1v2'];
+
 export default function App() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<NavalBattleEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [seaState, setSeaState] = useState<SeaStateId>('tradeWinds');
   const [difficulty, setDifficulty] = useState<Difficulty>('veteran');
+  const [fleetMode, setFleetMode] = useState<FleetModeId>('1v1');
+  const [playerClass, setPlayerClass] = useState<ShipClassId>('medium');
+  const [enemyClass, setEnemyClass] = useState<ShipClassId>('medium');
   const [muted, setMuted] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -122,7 +133,7 @@ export default function App() {
 
   const handleStart = () => {
     setShowSettings(false);
-    engineRef.current?.startBattle(seaState, difficulty);
+    engineRef.current?.startBattle(seaState, difficulty, fleetMode, playerClass, enemyClass);
   };
 
   const toggleMute = () => {
@@ -141,6 +152,21 @@ export default function App() {
     engineRef.current?.setDifficulty(d);
   };
 
+  const handleFleetModeChange = (mode: FleetModeId) => {
+    setFleetMode(mode);
+    engineRef.current?.previewSetup(mode, playerClass, enemyClass);
+  };
+
+  const handlePlayerClassChange = (cls: ShipClassId) => {
+    setPlayerClass(cls);
+    engineRef.current?.previewSetup(fleetMode, cls, enemyClass);
+  };
+
+  const handleEnemyClassChange = (cls: ShipClassId) => {
+    setEnemyClass(cls);
+    engineRef.current?.previewSetup(fleetMode, playerClass, cls);
+  };
+
   const effClass =
     !hud
       ? 'sail-badge-mid'
@@ -155,6 +181,9 @@ export default function App() {
       ? Math.round((hud.playerHits / hud.playerShotsFired) * 100)
       : 0;
 
+  const canSwitchShip =
+    hud && hud.playerShips.length > 1 && hud.playerShips.filter((s) => !s.sinking).length > 1;
+
   return (
     <div className="app-shell">
       <div ref={hostRef} className="canvas-host" />
@@ -165,82 +194,111 @@ export default function App() {
         <div className="hud-layer">
           {/* TOP BAR */}
           <div className="hud-top">
-            {/* Ship Telemetry */}
+            {/* Fleet Telemetry (Clickable to switch between player ships!) */}
             <div className="glass-panel ships-status">
-              <div className="ship-card">
-                <div className="ship-header">
-                  <span className="ship-tag-player">{hud.player.name}</span>
-                  <span>
-                    {hud.player.hullHp}% · {hud.player.blocksIntact}塊
-                  </span>
-                </div>
-                <div className="stat-row">
-                  <span>船體</span>
-                  <div className="bar-track">
-                    <div
-                      className="bar-fill bar-hull-player"
-                      style={{ width: `${hud.player.hullHp}%` }}
-                    />
+              {hud.playerShips.map((ship, idx) => {
+                const isActive = idx === hud.activePlayerIndex;
+                const hullPct = Math.round((ship.hullHp / ship.maxHullHp) * 100);
+                const sailPct = Math.round((ship.sailHp / ship.maxSailHp) * 100);
+                const clickable = hud.playerShips.length > 1 && !ship.sinking;
+                return (
+                  <div
+                    key={ship.uid}
+                    className={`ship-card ${isActive ? 'ship-card-active' : ''} ${
+                      clickable ? 'ship-card-clickable' : ''
+                    } ${ship.sinking ? 'ship-card-sunk' : ''}`}
+                    onClick={() => clickable && engineRef.current?.switchPlayerShip(idx)}
+                    role={clickable ? 'button' : undefined}
+                    title={clickable ? '點擊切換指揮此戰艦' : undefined}
+                  >
+                    <div className="ship-header">
+                      <span className="ship-tag-player">
+                        {ship.name}
+                        {hud.playerShips.length > 1 && !ship.sinking && (
+                          <span className={`ship-pill ${isActive ? '' : 'ship-pill-ai'}`}>
+                            {isActive ? '操控中' : 'AI 僚艦'}
+                          </span>
+                        )}
+                      </span>
+                      <span>
+                        {ship.hullHp}/{ship.maxHullHp}
+                      </span>
+                    </div>
+                    <div className="stat-row">
+                      <span>{ship.classLabel}船體</span>
+                      <div className="bar-track">
+                        <div className="bar-fill bar-hull-player" style={{ width: `${hullPct}%` }} />
+                      </div>
+                    </div>
+                    <div className="stat-row">
+                      <span>風帆</span>
+                      <div className="bar-track">
+                        <div className="bar-fill bar-sail" style={{ width: `${sailPct}%` }} />
+                      </div>
+                    </div>
+                    {ship.flooding > 0 && (
+                      <div className="stat-row">
+                        <span>進水</span>
+                        <div className="bar-track">
+                          <div className="bar-fill bar-flood" style={{ width: `${ship.flooding}%` }} />
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-                <div className="stat-row">
-                  <span>風帆</span>
-                  <div className="bar-track">
-                    <div
-                      className="bar-fill bar-sail"
-                      style={{ width: `${hud.player.sailHp}%` }}
-                    />
-                  </div>
-                </div>
-                {hud.player.flooding > 0 && (
-                  <div className="stat-row">
-                    <span>進水</span>
-                    <div className="bar-track">
-                      <div
-                        className="bar-fill bar-flood"
-                        style={{ width: `${hud.player.flooding}%` }}
-                      />
+                );
+              })}
+
+              {hud.enemyShips.map((ship) => {
+                const hullPct = Math.round((ship.hullHp / ship.maxHullHp) * 100);
+                const sailPct = Math.round((ship.sailHp / ship.maxSailHp) * 100);
+                return (
+                  <div
+                    key={ship.uid}
+                    className={`ship-card ${ship.sinking ? 'ship-card-sunk' : ''}`}
+                  >
+                    <div className="ship-header">
+                      <span className="ship-tag-enemy">{ship.name}</span>
+                      <span>
+                        {ship.hullHp}/{ship.maxHullHp}
+                      </span>
+                    </div>
+                    <div className="stat-row">
+                      <span>{ship.classLabel}船體</span>
+                      <div className="bar-track">
+                        <div className="bar-fill bar-hull-enemy" style={{ width: `${hullPct}%` }} />
+                      </div>
+                    </div>
+                    <div className="stat-row">
+                      <span>風帆</span>
+                      <div className="bar-track">
+                        <div className="bar-fill bar-sail" style={{ width: `${sailPct}%` }} />
+                      </div>
                     </div>
                   </div>
-                )}
-              </div>
-
-              <div className="ship-card" style={{ marginTop: 4 }}>
-                <div className="ship-header">
-                  <span className="ship-tag-enemy">{hud.enemy.name}</span>
-                  <span>
-                    {hud.enemy.hullHp}% · {hud.enemy.blocksIntact}塊
-                  </span>
-                </div>
-                <div className="stat-row">
-                  <span>船體</span>
-                  <div className="bar-track">
-                    <div
-                      className="bar-fill bar-hull-enemy"
-                      style={{ width: `${hud.enemy.hullHp}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="stat-row">
-                  <span>風帆</span>
-                  <div className="bar-track">
-                    <div
-                      className="bar-fill bar-sail"
-                      style={{ width: `${hud.enemy.sailHp}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
+                );
+              })}
 
               <div className="meta-strip">
-                <span>距離 {hud.distanceMeters}m</span>
-                <span>對地航速 {hud.player.speedKnots} 節</span>
+                <span>最近敵距 {hud.distanceMeters}m</span>
+                <span>航速 {hud.player.speedKnots} 節</span>
               </div>
             </div>
 
             {/* Compass & Quick Actions */}
             <div className="hud-top-right">
               <div className="top-actions">
+                {canSwitchShip && hud.phase === 'playing' && (
+                  <button
+                    type="button"
+                    className="icon-btn switch-ship-btn"
+                    aria-label="切換操控戰艦"
+                    title="切換操控戰艦 (Tab)"
+                    onClick={() => engineRef.current?.switchPlayerShip()}
+                  >
+                    <ArrowLeftRight size={17} />
+                    <span>切換戰艦</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="icon-btn"
@@ -262,8 +320,8 @@ export default function App() {
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label="海象與難度設定"
-                  title="海象與難度設定"
+                  aria-label="海象與艦隊設定"
+                  title="海象與艦隊設定"
                   onClick={() => setShowSettings((v) => !v)}
                 >
                   <Settings2 size={20} />
@@ -477,23 +535,90 @@ export default function App() {
             <h1 className="modal-title">
               <Anchor size={26} />
               {hud?.phase === 'victory'
-                ? '大獲全勝！擊沉敵艦'
+                ? '大獲全勝！擊沉敵方艦隊'
                 : hud?.phase === 'defeat'
-                  ? '戰艦沉沒 — 敗北'
+                  ? '我方艦隊沉沒 — 敗北'
                   : showSettings && hud?.phase === 'playing'
-                    ? '海象與戰術設定'
+                    ? '艦隊與海象設定'
                     : '風帆海戰模擬器'}
             </h1>
             <p className="modal-subtitle">
               {hud?.phase === 'victory'
                 ? `耗時 ${hud.elapsedSeconds} 秒｜發射 ${hud.playerShotsFired} 發砲彈｜命中率 ${accuracy}%。你完美駕馭了風力與洋流！`
                 : hud?.phase === 'defeat'
-                  ? `無畏號在激烈砲火中進水傾覆（命中率 ${accuracy}%）。調整航向避開頂風失速，再次挑戰！`
-                  : '17 世紀加勒比海方塊戰艦對決：精準掌握風向受風角、洋流漂移、船帆配平與左右舷火砲齊射，擊毀敵艦方塊船體使其進水沉沒！'}
+                  ? `我方戰艦在激烈砲火中沉沒（命中率 ${accuracy}%）。調整艦種配置或航向再戰一場！`
+                  : '17 世紀加勒比海方塊戰艦對決：自由編組 1v1 / 2v2 / 2v1 / 1v2 艦隊，選擇大中小三級戰艦，駕馭風向與洋流決一勝負！'}
             </p>
 
+            {/* Fleet Matchup Mode */}
             <div className="option-group">
-              <div className="option-label">海象與風浪預設（Ocean Next-Gen 波浪模擬）</div>
+              <div className="option-label">戰船數量對陣（我方 vs 敵方）</div>
+              <div className="option-grid-4">
+                {FLEET_MODE_LIST.map((mId) => {
+                  const m = FLEET_MODES[mId];
+                  return (
+                    <button
+                      key={mId}
+                      type="button"
+                      className={`nautical-btn ${fleetMode === mId ? 'active' : ''}`}
+                      onClick={() => handleFleetModeChange(mId)}
+                    >
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Player Ship Class */}
+            <div className="option-group">
+              <div className="option-label">我方戰艦級別（大火力強 · 小操舵靈活）</div>
+              <div className="option-grid">
+                {SHIP_CLASS_LIST.map((cid) => {
+                  const sp = SHIP_CLASS_SPECS[cid];
+                  return (
+                    <button
+                      key={cid}
+                      type="button"
+                      className={`nautical-btn ${playerClass === cid ? 'active' : ''}`}
+                      onClick={() => handlePlayerClassChange(cid)}
+                    >
+                      <span>{sp.label}</span>
+                      <span className="sub-hint">
+                        HP {sp.maxHullHp} · {sp.cannonsPerSide}砲 · {sp.reloadDuration}s
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Enemy Ship Class */}
+            <div className="option-group">
+              <div className="option-label">敵方戰艦級別</div>
+              <div className="option-grid">
+                {SHIP_CLASS_LIST.map((cid) => {
+                  const sp = SHIP_CLASS_SPECS[cid];
+                  return (
+                    <button
+                      key={cid}
+                      type="button"
+                      className={`nautical-btn ${enemyClass === cid ? 'active' : ''}`}
+                      onClick={() => handleEnemyClassChange(cid)}
+                    >
+                      <span>{sp.label}</span>
+                      <span className="sub-hint">
+                        HP {sp.maxHullHp} · {sp.cannonsPerSide}砲
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sea State */}
+            <div className="option-group">
+              <div className="option-label">海象與風浪預設</div>
               <div className="option-grid">
                 {(Object.keys(SEA_STATE_PRESETS) as SeaStateId[]).map((id) => {
                   const p = SEA_STATE_PRESETS[id];
@@ -514,6 +639,7 @@ export default function App() {
               </div>
             </div>
 
+            {/* AI Difficulty */}
             <div className="option-group">
               <div className="option-label">敵艦 AI 船長難度</div>
               <div className="option-grid">
@@ -548,7 +674,7 @@ export default function App() {
                   onClick={handleStart}
                 >
                   <RotateCcw size={18} />
-                  <span className="sub-hint">重新開戰</span>
+                  <span className="sub-hint">套用並開戰</span>
                 </button>
               </div>
             ) : (
@@ -559,11 +685,11 @@ export default function App() {
 
             <div className="tips-box">
               <strong style={{ color: '#f0c96e', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <Shield size={13} /> 航海與砲擊要訣
+                <Shield size={13} /> 航海與艦隊指揮要訣
               </strong>
               <div>• 羅盤「藍箭頭」為風向、「青虛線箭頭」為洋流，避免船首正對風向（頂風失速）。</div>
-              <div>• 戰帆（33%–66%）轉向更靈活；當海面粉紅色扇形射界亮起即可齊射！</div>
-              <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 左右舷齊射 · 1/2 換彈 · C 切換視角 · 拖曳旋轉鏡頭。</div>
+              <div>• 當海面粉紅色扇形射界亮起即可齊射；2 艘我方戰艦時，按 Tab 或點擊左上艦卡可隨時切換指揮，另一艘會由 AI 僚艦自動協戰！</div>
+              <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 左右舷齊射 · 1/2 換彈 · Tab 切換戰艦 · C 切換視角。</div>
             </div>
           </div>
         </div>

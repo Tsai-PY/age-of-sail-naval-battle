@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ShipTelemetry } from './types';
+import { SHIP_CLASS_SPECS, ShipClassId, ShipClassSpec, ShipTelemetry } from './types';
 
 export interface ShipColors {
   hullDark: number;
@@ -27,7 +27,7 @@ export interface CannonMount {
 
 export const CANNON_RANGE = 128;
 export const BROADSIDE_ARC_HALF_DEG = 26;
-export const RELOAD_DURATION = 4.6;
+export const RELOAD_DURATION = 9.2;
 
 /**
  * Creates a smooth curved billowing triangular sail mesh between 3 points (A, B, C)
@@ -147,8 +147,11 @@ function createBillowingQuadSail(
 }
 
 export class VoxelShip {
-  public readonly id: 'player' | 'enemy';
+  public readonly uid: string;
+  public readonly team: 'player' | 'enemy';
   public readonly name: string;
+  public readonly shipClass: ShipClassId;
+  public readonly spec: ShipClassSpec;
   public readonly root: THREE.Group;
   public readonly hullGroup: THREE.Group;
 
@@ -169,10 +172,12 @@ export class VoxelShip {
   public smoothRoll = 0;
 
   // Combat & damage state
-  public maxHullHp = 100;
-  public hullHp = 100;
-  public maxSailHp = 100;
-  public sailHp = 100;
+  public maxHullHp: number;
+  public hullHp: number;
+  public maxSailHp: number;
+  public sailHp: number;
+  public reloadDuration: number;
+  public cannonRange: number;
   public flooding = 0; // 0..100
   public sinkDepth = 0;
   public sinking = false;
@@ -195,39 +200,60 @@ export class VoxelShip {
   private mastFlagMesh?: THREE.Mesh;
   private portArcMesh?: THREE.Mesh;
   private stbdArcMesh?: THREE.Mesh;
+  private showAimingArcs = false;
 
   // Fine voxel scale matching the graceful reference Brigantine hull
   private readonly blockSize = 0.36;
   private readonly dummy = new THREE.Object3D();
 
   constructor(
-    id: 'player' | 'enemy',
+    uid: string,
+    team: 'player' | 'enemy',
     name: string,
+    shipClass: ShipClassId,
     colors: ShipColors,
     startX: number,
     startZ: number,
     startHeading: number
   ) {
-    this.id = id;
+    this.uid = uid;
+    this.team = team;
     this.name = name;
+    this.shipClass = shipClass;
+    this.spec = SHIP_CLASS_SPECS[shipClass];
+
+    this.maxHullHp = this.spec.maxHullHp;
+    this.hullHp = this.spec.maxHullHp;
+    this.maxSailHp = this.spec.maxSailHp;
+    this.sailHp = this.spec.maxSailHp;
+    this.reloadDuration = this.spec.reloadDuration;
+    this.cannonRange = this.spec.cannonRange;
+
     this.x = startX;
     this.z = startZ;
     this.heading = startHeading;
 
     this.root = new THREE.Group();
     this.hullGroup = new THREE.Group();
+    this.hullGroup.scale.setScalar(this.spec.scale);
     this.root.add(this.hullGroup);
 
     this.buildFineVoxelHull(colors);
     this.buildDeckDetailsAndCannons(colors);
     this.buildBrigantineRiggingAndSails(colors);
 
-    if (id === 'player') {
+    if (team === 'player') {
       this.buildAimingArcs();
     }
 
     this.root.position.set(this.x, 0, this.z);
     this.root.rotation.y = -this.heading;
+  }
+
+  public setShowAimingArcs(show: boolean) {
+    this.showAimingArcs = show;
+    if (this.portArcMesh) this.portArcMesh.visible = show;
+    if (this.stbdArcMesh) this.stbdArcMesh.visible = show;
   }
 
   /**
@@ -441,7 +467,12 @@ export class VoxelShip {
       metalness: 0.55,
     });
 
-    const gunportZ = [-10, -5, 0, 5, 10];
+    const gunportZ =
+      this.shipClass === 'small'
+        ? [-7, 0, 7]
+        : this.shipClass === 'large'
+          ? [-12, -8, -4, 0, 4, 8, 12, 15]
+          : [-10, -5, 0, 5, 10];
     for (const iz of gunportZ) {
       const zWorld = iz * s;
       const yCannon = 4.0 * s;
@@ -823,7 +854,14 @@ export class VoxelShip {
     const arcRad = (BROADSIDE_ARC_HALF_DEG * Math.PI) / 180;
 
     const makeSector = (centerAngle: number) => {
-      const geo = new THREE.RingGeometry(10, CANNON_RANGE, 28, 1, centerAngle - arcRad, arcRad * 2);
+      const geo = new THREE.RingGeometry(
+        10,
+        this.cannonRange,
+        28,
+        1,
+        centerAngle - arcRad,
+        arcRad * 2
+      );
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
         color: 0xf472b6,
@@ -834,6 +872,7 @@ export class VoxelShip {
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = 0.55;
+      mesh.visible = this.showAimingArcs;
       return mesh;
     };
 
@@ -968,7 +1007,11 @@ export class VoxelShip {
     const intact = this.hullBlocks.filter((b) => b.intact).length;
     const groundSpeedMs = Math.hypot(this.vx, this.vz);
     return {
+      uid: this.uid,
+      team: this.team,
       name: this.name,
+      shipClass: this.shipClass,
+      classLabel: this.spec.shortLabel,
       hullHp: Math.max(0, Math.round(this.hullHp)),
       maxHullHp: this.maxHullHp,
       sailHp: Math.max(0, Math.round(this.sailHp)),
@@ -979,8 +1022,8 @@ export class VoxelShip {
       headingDeg: Math.round((((this.heading * 180) / Math.PI) % 360 + 360) % 360),
       rudder: this.rudder,
       sailLevel: this.sailLevel,
-      portReload: Math.max(0, Math.min(1, 1 - this.portReloadTimer / RELOAD_DURATION)),
-      starboardReload: Math.max(0, Math.min(1, 1 - this.starboardReloadTimer / RELOAD_DURATION)),
+      portReload: Math.max(0, Math.min(1, 1 - this.portReloadTimer / this.reloadDuration)),
+      starboardReload: Math.max(0, Math.min(1, 1 - this.starboardReloadTimer / this.reloadDuration)),
       portInRange: this.portInRange,
       starboardInRange: this.starboardInRange,
       pointOfSail: this.pointOfSail,
