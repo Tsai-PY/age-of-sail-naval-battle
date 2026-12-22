@@ -148,12 +148,13 @@ function createBillowingQuadSail(
 
 export class VoxelShip {
   public readonly uid: string;
-  public readonly team: 'player' | 'enemy';
-  public readonly name: string;
+  public team: 'player' | 'enemy';
+  public name: string;
   public readonly shipClass: ShipClassId;
   public readonly spec: ShipClassSpec;
   public readonly root: THREE.Group;
   public readonly hullGroup: THREE.Group;
+  public captured = false;
 
   // Physics state
   public x: number;
@@ -176,6 +177,8 @@ export class VoxelShip {
   public hullHp: number;
   public maxSailHp: number;
   public sailHp: number;
+  public maxCrew: number;
+  public crew: number;
   public reloadDuration: number;
   public cannonRange: number;
   public flooding = 0; // 0..100
@@ -226,6 +229,8 @@ export class VoxelShip {
     this.hullHp = this.spec.maxHullHp;
     this.maxSailHp = this.spec.maxSailHp;
     this.sailHp = this.spec.maxSailHp;
+    this.maxCrew = this.spec.maxCrew;
+    this.crew = this.spec.maxCrew;
     this.reloadDuration = this.spec.reloadDuration;
     this.cannonRange = this.spec.cannonRange;
 
@@ -254,6 +259,43 @@ export class VoxelShip {
     this.showAimingArcs = show;
     if (this.portArcMesh) this.portArcMesh.visible = show;
     if (this.stbdArcMesh) this.stbdArcMesh.visible = show;
+  }
+
+  /**
+   * Computes boarding combat strength: larger ships (more crew) & less damaged ships
+   * have a significantly higher chance to win boarding actions.
+   */
+  public getBoardingStrength(): number {
+    const hullRatio = Math.max(0.15, this.hullHp / this.maxHullHp);
+    const sizeFactor = this.shipClass === 'large' ? 1.25 : this.shipClass === 'medium' ? 1.0 : 0.82;
+    return Math.max(8, this.crew * (0.45 + 0.55 * hullRatio) * sizeFactor);
+  }
+
+  /**
+   * Converts a defeated enemy ship into a captured Player prize ship!
+   */
+  public convertToCapturedPlayerShip() {
+    this.team = 'player';
+    this.captured = true;
+    if (!this.name.startsWith('俘獲・')) {
+      this.name = `俘獲・${this.name}`;
+    }
+    // Emergency patch & prize crew transfer
+    this.hullHp = Math.min(this.maxHullHp, Math.max(this.hullHp + this.maxHullHp * 0.22, this.maxHullHp * 0.35));
+    this.flooding = Math.max(0, this.flooding - 35);
+    this.crew = Math.max(Math.round(this.maxCrew * 0.48), this.crew);
+
+    // Hoist Royal Navy Sky-Blue Flag on captured ship
+    if (this.mastFlagMesh) {
+      const mat = this.mastFlagMesh.material as THREE.MeshStandardMaterial;
+      mat.color.setHex(0x38bdf8);
+    }
+
+    // Add pink broadside aiming arcs so player can command this captured ship
+    if (!this.portArcMesh || !this.stbdArcMesh) {
+      this.buildAimingArcs();
+    }
+    this.setShowAimingArcs(false);
   }
 
   /**
@@ -1016,6 +1058,8 @@ export class VoxelShip {
       maxHullHp: this.maxHullHp,
       sailHp: Math.max(0, Math.round(this.sailHp)),
       maxSailHp: this.maxSailHp,
+      crew: Math.max(0, Math.round(this.crew)),
+      maxCrew: this.maxCrew,
       flooding: Math.round(this.flooding),
       speedKnots: Math.round(groundSpeedMs * 1.94384 * 10) / 10,
       waterSpeedKnots: Math.round(this.waterSpeed * 1.94384 * 10) / 10,
@@ -1031,6 +1075,7 @@ export class VoxelShip {
       blocksIntact: intact,
       blocksTotal: this.hullBlocks.length,
       sinking: this.sinking,
+      captured: this.captured,
     };
   }
 }

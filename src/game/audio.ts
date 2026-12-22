@@ -160,6 +160,41 @@ export class NavalAudio {
     noise.stop(now + 0.58);
   }
 
+  public playBoardingClash() {
+    if (this.muted || !this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // Metallic cutlass clash ring + musket crack
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1600 + Math.random() * 900, now);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.14);
+
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.08, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(oGain);
+    oGain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1400 + Math.random() * 700, now);
+    filter.Q.value = 1.2;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.16, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.16);
+  }
+
   public playWaterSplash(distanceFactor = 1) {
     if (this.muted || !this.ctx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;

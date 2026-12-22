@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
   AmmoType,
+  BoardingCandidate,
+  BoardingState,
   CameraMode,
   CombatEvent,
   Difficulty,
@@ -51,6 +53,21 @@ interface PendingShot {
   ammo: AmmoType;
   cannonIndex: number;
 }
+
+interface ActiveBoarding {
+  status: 'fighting' | 'victory_choice';
+  attacker: VoxelShip;
+  defender: VoxelShip;
+  winChance: number; // 0..1
+  willPlayerWin: boolean;
+  elapsed: number;
+  duration: number;
+  fxTimer: number;
+  startAttackerCrew: number;
+  startDefenderCrew: number;
+}
+
+const BOARDING_RANGE = 36;
 
 const PLAYER_PALETTES: ShipColors[] = [
   {
@@ -134,6 +151,9 @@ export class NavalBattleEngine {
   private simTime = 0;
   private playerShotsFired = 0;
   private playerHits = 0;
+  private capturedCount = 0;
+  private activeBoarding: ActiveBoarding | null = null;
+  private grapplingLines: THREE.LineSegments | null = null;
   private events: CombatEvent[] = [];
   private nextEventId = 1;
 
@@ -358,6 +378,8 @@ export class NavalBattleEngine {
     this.elapsedSeconds = 0;
     this.playerShotsFired = 0;
     this.playerHits = 0;
+    this.capturedCount = 0;
+    this.clearBoarding();
     this.events = [];
 
     const pSpec = SHIP_CLASS_SPECS[this.playerClass];
@@ -452,6 +474,338 @@ export class NavalBattleEngine {
 
   public setTouchRudder(dir: number) {
     this.touchRudder = dir;
+  }
+
+  private computeBoardingWinChance(attacker: VoxelShip, defender: VoxelShip): number {
+    const aStr = attacker.getBoardingStrength();
+    const dStr = defender.getBoardingStrength();
+    const aPow = Math.pow(aStr, 1.35);
+    const dPow = Math.pow(dStr, 1.35);
+    return THREE.MathUtils.clamp(aPow / (aPow + dPow), 0.08, 0.94);
+  }
+
+  private getBoardingCandidate(): BoardingCandidate | null {
+    if (this.phase !== 'playing' || this.activeBoarding) return null;
+    const ship = this.activePlayer;
+    if (!ship || ship.sinking) return null;
+
+    let best: { target: VoxelShip; dist: number } | null = null;
+    for (const enemy of this.enemyShips) {
+      if (enemy.sinking) continue;
+      const dist = Math.hypot(enemy.x - ship.x, enemy.z - ship.z);
+      if (dist <= BOARDING_RANGE && (!best || dist < best.dist)) {
+        best = { target: enemy, dist };
+      }
+    }
+    if (!best) return null;
+
+    const winChance = this.computeBoardingWinChance(ship, best.target);
+    return {
+      targetUid: best.target.uid,
+      targetName: best.target.name,
+      targetClassLabel: best.target.spec.shortLabel,
+      distance: Math.round(best.dist),
+      winChancePct: Math.round(winChance * 100),
+    };
+  }
+
+  public initiateBoarding() {
+    if (this.phase !== 'playing' || this.activeBoarding) return;
+    const candidate = this.getBoardingCandidate();
+    if (!candidate) return;
+
+    const attacker = this.activePlayer;
+    const defender = this.enemyShips.find((s) => s.uid === candidate.targetUid && !s.sinking);
+    if (!attacker || !defender) return;
+
+    this.audio.unlock();
+    const winChance = this.computeBoardingWinChance(attacker, defender);
+    const willPlayerWin = Math.random() < winChance;
+
+    this.activeBoarding = {
+      status: 'fighting',
+      attacker,
+      defender,
+      winChance,
+      willPlayerWin,
+      elapsed: 0,
+      duration: 3.4,
+      fxTimer: 0,
+      startAttackerCrew: attacker.crew,
+      startDefenderCrew: defender.crew,
+    };
+
+    attacker.sailLevel = 0;
+    defender.sailLevel = 0;
+
+    this.createGrapplingLines();
+    this.pushEvent(
+      `拋出登船鉤索！${attacker.name} 突擊隊登上 ${defender.name}（預估勝率 ${Math.round(winChance * 100)}%）！`,
+      'info'
+    );
+    this.emitHud();
+  }
+
+  public resolveBoardingChoice(choice: 'capture' | 'scuttle') {
+    const b = this.activeBoarding;
+    if (!b || b.status !== 'victory_choice') return;
+
+    const { attacker, defender } = b;
+    this.clearBoarding();
+
+    if (choice === 'capture') {
+      // Remove from enemy fleet and add to player fleet!
+      this.enemyShips = this.enemyShips.filter((s) => s.uid !== defender.uid);
+      defender.convertToCapturedPlayerShip();
+      this.playerShips.push(defender);
+      this.capturedCount++;
+
+      // Gently separate ships so they don't clip
+      this.pushShipsApart(attacker, defender, 19);
+
+      const remainingEnemies = this.enemyShips.filter((s) => !s.sinking).length;
+      if (remainingEnemies === 0) {
+        this.phase = 'victory';
+        this.pushEvent(`成功佔領 ${defender.name}！敵方艦隊已全數瓦解，贏得大捷！`, 'hit');
+      } else {
+        this.pushEvent(
+          `成功佔領 ${defender.name}！已編入我方艦隊（按 Tab 可切換指揮）！`,
+          'hit'
+        );
+      }
+    } else {
+      // Scuttle: ignite the powder magazine for a massive chained explosion!
+      this.pushShipsApart(attacker, defender, 24);
+      const fwdX = Math.sin(defender.heading);
+      const fwdZ = -Math.cos(defender.heading);
+
+      // Trigger 4 huge explosions along the hull + massive wood splinters & voxel blocks
+      for (let k = -1.5; k <= 1.5; k += 1.0) {
+        const blastPos = new THREE.Vector3(
+          defender.x + fwdX * k * 4.5,
+          defender.smoothY + 2.4 + Math.random() * 1.4,
+          defender.z + fwdZ * k * 4.5
+        );
+        // Prime recentHits so every blast renders at maximum dramatic explosion scale!
+        this.recentHits.set(defender.uid, [
+          this.simTime,
+          this.simTime,
+          this.simTime,
+          this.simTime,
+        ]);
+        this.spawnImpactExplosion(blastPos, new THREE.Vector3(0, -1, 0), defender, true);
+        const broken = defender.applyBlockDamage(blastPos, 4);
+        this.spawnWoodDebris(broken);
+      }
+
+      defender.crew = 0;
+      defender.flooding = 100;
+      defender.hullHp = 0;
+      this.pushEvent(`引爆彈藥庫！${defender.name} 在烈焰爆炸中沉沒！`, 'hit');
+    }
+
+    this.emitHud();
+  }
+
+  private pushShipsApart(a: VoxelShip, b: VoxelShip, targetDist: number) {
+    let dx = b.x - a.x;
+    let dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.01) {
+      dx = 1;
+      dz = 0;
+    } else {
+      dx /= len;
+      dz /= len;
+    }
+    const push = Math.max(0, (targetDist - len) * 0.5);
+    a.x -= dx * push;
+    a.z -= dz * push;
+    b.x += dx * push;
+    b.z += dz * push;
+  }
+
+  private createGrapplingLines() {
+    this.removeGrapplingLines();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(18), 3));
+    const mat = new THREE.LineBasicMaterial({ color: 0xe6c79c, linewidth: 2 });
+    this.grapplingLines = new THREE.LineSegments(geo, mat);
+    this.scene.add(this.grapplingLines);
+  }
+
+  private removeGrapplingLines() {
+    if (this.grapplingLines) {
+      this.scene.remove(this.grapplingLines);
+      this.grapplingLines.geometry.dispose();
+      (this.grapplingLines.material as THREE.Material).dispose();
+      this.grapplingLines = null;
+    }
+  }
+
+  private clearBoarding() {
+    this.activeBoarding = null;
+    this.removeGrapplingLines();
+  }
+
+  private updateBoarding(dt: number) {
+    const b = this.activeBoarding;
+    if (!b) return;
+
+    const { attacker, defender } = b;
+    if (attacker.sinking || defender.sinking) {
+      this.clearBoarding();
+      return;
+    }
+
+    // Keep the two ships grappled side-by-side smoothly
+    const dx = defender.x - attacker.x;
+    const dz = defender.z - attacker.z;
+    const dist = Math.hypot(dx, dz);
+    const idealDist = (attacker.spec.collisionRadius + defender.spec.collisionRadius) * 0.45;
+    if (dist > 0.1) {
+      const pull = (dist - idealDist) * Math.min(1, dt * 3.0);
+      const nx = dx / dist;
+      const nz = dz / dist;
+      attacker.x += nx * pull * 0.45;
+      attacker.z += nz * pull * 0.45;
+      defender.x -= nx * pull * 0.55;
+      defender.z -= nz * pull * 0.55;
+    }
+    attacker.waterSpeed *= Math.max(0, 1 - dt * 4);
+    defender.waterSpeed *= Math.max(0, 1 - dt * 4);
+    attacker.sailLevel = 0;
+    defender.sailLevel = 0;
+
+    // Update 3D grappling rope lines between decks
+    if (this.grapplingLines) {
+      const posAttr = this.grapplingLines.geometry.attributes.position as THREE.BufferAttribute;
+      const aFwdX = Math.sin(attacker.heading);
+      const aFwdZ = -Math.cos(attacker.heading);
+      const dFwdX = Math.sin(defender.heading);
+      const dFwdZ = -Math.cos(defender.heading);
+      const offsets = [-4.2, 0, 4.2];
+      for (let i = 0; i < 3; i++) {
+        const off = offsets[i];
+        posAttr.setXYZ(i * 2, attacker.x + aFwdX * off, attacker.smoothY + 2.5, attacker.z + aFwdZ * off);
+        posAttr.setXYZ(
+          i * 2 + 1,
+          defender.x + dFwdX * off,
+          defender.smoothY + 2.5,
+          defender.z + dFwdZ * off
+        );
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    if (b.status === 'victory_choice') return;
+
+    // Active melee fighting phase
+    b.elapsed += dt;
+    const progress = Math.min(1, b.elapsed / b.duration);
+
+    // Animate deck crew casualties dynamically during the fight
+    if (b.willPlayerWin) {
+      const atkLossRatio = THREE.MathUtils.clamp((1 - b.winChance) * 0.52, 0.1, 0.45);
+      attacker.crew = Math.max(
+        Math.round(b.startAttackerCrew * (1 - atkLossRatio)),
+        Math.round(b.startAttackerCrew * (1 - atkLossRatio * progress))
+      );
+      defender.crew = Math.max(0, Math.round(b.startDefenderCrew * (1 - progress)));
+    } else {
+      const defLossRatio = THREE.MathUtils.clamp(b.winChance * 0.55, 0.15, 0.48);
+      defender.crew = Math.max(
+        Math.round(b.startDefenderCrew * (1 - defLossRatio)),
+        Math.round(b.startDefenderCrew * (1 - defLossRatio * progress))
+      );
+      attacker.crew = Math.max(
+        Math.round(attacker.maxCrew * 0.25),
+        Math.round(b.startAttackerCrew * (1 - 0.45 * progress))
+      );
+    }
+
+    // Spawn deck musket flashes, blade sparks & smoke between ships
+    b.fxTimer += dt;
+    if (b.fxTimer >= 0.28) {
+      b.fxTimer = 0;
+      const midPos = new THREE.Vector3(
+        (attacker.x + defender.x) * 0.5 + (Math.random() - 0.5) * 4,
+        Math.max(attacker.smoothY, defender.smoothY) + 2.6 + Math.random() * 1.2,
+        (attacker.z + defender.z) * 0.5 + (Math.random() - 0.5) * 4
+      );
+      this.spawnBoardingClashFx(midPos);
+      this.audio.playBoardingClash();
+    }
+
+    // Finish melee fight
+    if (b.elapsed >= b.duration) {
+      if (b.willPlayerWin) {
+        defender.crew = 0;
+        b.status = 'victory_choice';
+        this.pushEvent(`登船白刃戰大捷！${defender.name} 投降，請選擇處置方式！`, 'hit');
+        this.emitHud();
+      } else {
+        // Boarding repelled!
+        attacker.hullHp = Math.max(15, attacker.hullHp - attacker.maxHullHp * 0.15);
+        this.pushShipsApart(attacker, defender, 26);
+        this.clearBoarding();
+        this.pushEvent(`登船作戰受挫！我方突擊隊被 ${defender.name} 擊退！`, 'danger');
+        this.emitHud();
+      }
+    }
+  }
+
+  private spawnBoardingClashFx(pos: THREE.Vector3) {
+    const sparkColors = [0xfff3b0, 0xffd166, 0xff9f1c];
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: sparkColors[i % sparkColors.length],
+        transparent: true,
+        opacity: 1.0,
+      });
+      const sp = new THREE.Mesh(this.sparkGeo, mat);
+      sp.position.copy(pos);
+      sp.scale.setScalar(0.5 + Math.random() * 0.45);
+      const sv = new THREE.Vector3(
+        (Math.random() - 0.5) * 10,
+        3.5 + Math.random() * 5.5,
+        (Math.random() - 0.5) * 10
+      );
+      sp.lookAt(pos.clone().add(sv));
+      this.scene.add(sp);
+      this.particles.push({
+        mesh: sp,
+        vel: sv,
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 0.28 + Math.random() * 0.18,
+        gravity: 18,
+        growRate: -0.7,
+        baseOpacity: 1.0,
+        alignToVelocity: true,
+      });
+    }
+
+    const smokeMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 1,
+      transparent: true,
+      opacity: 0.55,
+    });
+    const puff = new THREE.Mesh(this.smokeGeo, smokeMat);
+    puff.position.copy(pos);
+    puff.scale.setScalar(0.55);
+    this.scene.add(puff);
+    this.particles.push({
+      mesh: puff,
+      vel: new THREE.Vector3((Math.random() - 0.5) * 1.5, 2.2, (Math.random() - 0.5) * 1.5),
+      rotVel: new THREE.Vector3(),
+      age: 0,
+      maxAge: 0.9,
+      gravity: -0.3,
+      growRate: 1.8,
+      baseOpacity: 0.55,
+    });
   }
 
   public firePlayerBroadside(side: 'port' | 'starboard' | 'auto') {
@@ -1249,6 +1603,9 @@ export class NavalBattleEngine {
             const dmg = (hitHull ? 6.0 : 2.8) * p.damageMult;
             target.hullHp = Math.max(0, target.hullHp - dmg);
             target.sailHp = Math.max(10, target.sailHp - (hitSails ? 3.8 : 0.9) * p.damageMult);
+            if (hitHull) {
+              target.crew = Math.max(8, target.crew - (1.8 + Math.random() * 2.2) * p.damageMult);
+            }
             const broken = target.applyBlockDamage(p.pos, hitHull ? 3 : 1);
             this.spawnWoodDebris(broken);
             if (p.ownerTeam === 'player' && hitHull && Math.random() < 0.25) {
@@ -1397,6 +1754,13 @@ export class NavalBattleEngine {
 
   private runAiForShip(ship: VoxelShip, dt: number) {
     if (ship.sinking) return;
+    if (
+      this.activeBoarding &&
+      (this.activeBoarding.attacker.uid === ship.uid ||
+        this.activeBoarding.defender.uid === ship.uid)
+    ) {
+      return;
+    }
     const ctrl = this.aiControllers.get(ship.uid);
     const target = this.findNearestOpponent(ship);
     if (!ctrl || !target) return;
@@ -1425,6 +1789,7 @@ export class NavalBattleEngine {
       this.windDirRad += Math.sin(this.simTime * 0.06) * 0.004 * dt;
 
       this.handleInput(dt);
+      this.updateBoarding(dt);
 
       // Inactive allied player ships are piloted by AI wingman!
       this.playerShips.forEach((s, idx) => {
@@ -1495,6 +1860,29 @@ export class NavalBattleEngine {
       ? Math.round(Math.hypot(active.x - nearestEnemy.x, active.z - nearestEnemy.z))
       : 0;
 
+    const boardingState: BoardingState | null = this.activeBoarding
+      ? {
+          status: this.activeBoarding.status,
+          attackerName: this.activeBoarding.attacker.name,
+          attackerClassLabel: this.activeBoarding.attacker.spec.shortLabel,
+          attackerCrew: Math.round(this.activeBoarding.attacker.crew),
+          attackerMaxCrew: this.activeBoarding.attacker.maxCrew,
+          attackerHullPct: Math.round(
+            (this.activeBoarding.attacker.hullHp / this.activeBoarding.attacker.maxHullHp) * 100
+          ),
+          defenderUid: this.activeBoarding.defender.uid,
+          defenderName: this.activeBoarding.defender.name,
+          defenderClassLabel: this.activeBoarding.defender.spec.shortLabel,
+          defenderCrew: Math.round(this.activeBoarding.defender.crew),
+          defenderMaxCrew: this.activeBoarding.defender.maxCrew,
+          defenderHullPct: Math.round(
+            (this.activeBoarding.defender.hullHp / this.activeBoarding.defender.maxHullHp) * 100
+          ),
+          winChancePct: Math.round(this.activeBoarding.winChance * 100),
+          progress: Math.min(1, this.activeBoarding.elapsed / this.activeBoarding.duration),
+        }
+      : null;
+
     this.onHudUpdate({
       phase: this.phase,
       fleetMode: this.fleetMode,
@@ -1504,6 +1892,9 @@ export class NavalBattleEngine {
       player: active.getTelemetry(),
       playerShips: this.playerShips.map((s) => s.getTelemetry()),
       enemyShips: this.enemyShips.map((s) => s.getTelemetry()),
+      boardingCandidate: this.getBoardingCandidate(),
+      boarding: boardingState,
+      capturedCount: this.capturedCount,
       windDirDeg: Math.round(normalizeDeg((this.windDirRad * 180) / Math.PI)),
       windSpeedKnots: Math.round(this.windSpeedKnots * 10) / 10,
       currentDirDeg: Math.round(normalizeDeg((this.currentDirRad * 180) / Math.PI)),
@@ -1531,6 +1922,8 @@ export class NavalBattleEngine {
     } else if (e.code === 'Tab') {
       e.preventDefault();
       this.switchPlayerShip();
+    } else if (e.code === 'KeyB') {
+      this.initiateBoarding();
     } else if (e.code === 'Digit1') this.setAmmo('round');
     else if (e.code === 'Digit2') this.setAmmo('chain');
     else if (e.code === 'KeyC') this.cycleCameraMode();

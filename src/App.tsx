@@ -2,13 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Anchor,
   ArrowLeftRight,
+  Bomb,
   Camera,
   Compass,
   Crosshair,
+  Flag,
   Flame,
   RotateCcw,
   Settings2,
   Shield,
+  Swords,
+  Users,
   Volume2,
   VolumeX,
   Waves,
@@ -221,7 +225,7 @@ export default function App() {
                         )}
                       </span>
                       <span>
-                        {ship.hullHp}/{ship.maxHullHp}
+                        {ship.hullHp}/{ship.maxHullHp} · <Users size={11} style={{ verticalAlign: '-1px' }} /> {ship.crew}
                       </span>
                     </div>
                     <div className="stat-row">
@@ -259,7 +263,7 @@ export default function App() {
                     <div className="ship-header">
                       <span className="ship-tag-enemy">{ship.name}</span>
                       <span>
-                        {ship.hullHp}/{ship.maxHullHp}
+                        {ship.hullHp}/{ship.maxHullHp} · <Users size={11} style={{ verticalAlign: '-1px' }} /> {ship.crew}
                       </span>
                     </div>
                     <div className="stat-row">
@@ -368,7 +372,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* CENTER COMBAT EVENTS */}
+          {/* CENTER COMBAT EVENTS + BOARDING ACTION */}
           <div className="event-feed">
             {hud.events.slice(0, 2).map((ev) => (
               <div
@@ -384,6 +388,72 @@ export default function App() {
                 {ev.text}
               </div>
             ))}
+
+            {/* Proximity Boarding Button */}
+            {hud.phase === 'playing' && hud.boardingCandidate && !hud.boarding && (
+              <div className="boarding-cta-wrap" style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="boarding-cta-btn"
+                  onClick={() => engineRef.current?.initiateBoarding()}
+                >
+                  <Swords size={20} />
+                  <span>
+                    登船作戰：{hud.boardingCandidate.targetName}（勝率{' '}
+                    {hud.boardingCandidate.winChancePct}%）
+                  </span>
+                  <span style={{ fontSize: 11, opacity: 0.88 }}>[B]</span>
+                </button>
+              </div>
+            )}
+
+            {/* Live Boarding Melee Clash Panel */}
+            {hud.boarding && hud.boarding.status === 'fighting' && (
+              <div className="glass-panel boarding-clash-panel" style={{ marginTop: 6 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    fontWeight: 800,
+                    color: '#fde047',
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Swords size={16} /> 甲板白刃戰進行中！
+                  </span>
+                  <span>我方預估勝率 {hud.boarding.winChancePct}%</span>
+                </div>
+                <div className="boarding-vs-grid">
+                  <div className="boarding-side">
+                    <strong style={{ color: '#7dd3fc' }}>{hud.boarding.attackerName}</strong>
+                    <span>
+                      {hud.boarding.attackerClassLabel} · 船體 {hud.boarding.attackerHullPct}%
+                    </span>
+                    <span>
+                      船員 {hud.boarding.attackerCrew}/{hud.boarding.attackerMaxCrew}
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 900, color: '#f0c96e', fontSize: 15 }}>VS</div>
+                  <div className="boarding-side boarding-side-right">
+                    <strong style={{ color: '#fca5a5' }}>{hud.boarding.defenderName}</strong>
+                    <span>
+                      {hud.boarding.defenderClassLabel} · 船體 {hud.boarding.defenderHullPct}%
+                    </span>
+                    <span>
+                      船員 {hud.boarding.defenderCrew}/{hud.boarding.defenderMaxCrew}
+                    </span>
+                  </div>
+                </div>
+                <div className="bar-track" style={{ height: 9 }}>
+                  <div
+                    className="bar-fill bar-sail"
+                    style={{ width: `${Math.round(hud.boarding.progress * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* BOTTOM CONTROLS (Desktop + iPhone/iPad Touch) */}
@@ -525,6 +595,46 @@ export default function App() {
         </div>
       )}
 
+      {/* BOARDING VICTORY CHOICE MODAL (CAPTURE OR SCUTTLE) */}
+      {hud?.boarding && hud.boarding.status === 'victory_choice' && (
+        <div className="modal-backdrop">
+          <div className="modal-card" role="dialog" aria-modal="true" aria-label="登船勝利處置">
+            <h1 className="modal-title">
+              <Swords size={26} />
+              登船作戰大捷！敵艦投降
+            </h1>
+            <p className="modal-subtitle">
+              我方突擊隊已徹底控制 <strong style={{ color: '#fca5a5' }}>{hud.boarding.defenderName}</strong>（
+              {hud.boarding.defenderClassLabel}，船體完整度 {hud.boarding.defenderHullPct}%）。請決定如何處置這艘戰利品戰艦：
+            </p>
+            <div className="choice-grid-2">
+              <button
+                type="button"
+                className="choice-btn-capture"
+                onClick={() => engineRef.current?.resolveBoardingChoice('capture')}
+              >
+                <Flag size={24} />
+                <span style={{ fontSize: 16 }}>佔領戰船</span>
+                <span className="sub-hint" style={{ color: '#bae6fd' }}>
+                  緊急修補並編入我方艦隊（可切換指揮）
+                </span>
+              </button>
+              <button
+                type="button"
+                className="choice-btn-scuttle"
+                onClick={() => engineRef.current?.resolveBoardingChoice('scuttle')}
+              >
+                <Bomb size={24} />
+                <span style={{ fontSize: 16 }}>炸沉敵艦</span>
+                <span className="sub-hint" style={{ color: '#fecaca' }}>
+                  點燃彈藥庫引發連鎖大爆炸沉沒
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* START / VICTORY / DEFEAT / SETTINGS MODAL */}
       {(hud?.phase === 'menu' ||
         hud?.phase === 'victory' ||
@@ -585,7 +695,7 @@ export default function App() {
                     >
                       <span>{sp.label}</span>
                       <span className="sub-hint">
-                        HP {sp.maxHullHp} · {sp.cannonsPerSide}砲 · {sp.reloadDuration}s
+                        HP {sp.maxHullHp} · 船員 {sp.maxCrew} · {sp.cannonsPerSide}砲
                       </span>
                     </button>
                   );
@@ -689,7 +799,8 @@ export default function App() {
               </strong>
               <div>• 羅盤「藍箭頭」為風向、「青虛線箭頭」為洋流，避免船首正對風向（頂風失速）。</div>
               <div>• 當海面粉紅色扇形射界亮起即可齊射；2 艘我方戰艦時，按 Tab 或點擊左上艦卡可隨時切換指揮，另一艘會由 AI 僚艦自動協戰！</div>
-              <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 左右舷齊射 · 1/2 換彈 · Tab 切換戰艦 · C 切換視角。</div>
+              <div>• 靠近敵艦 36m 內可點擊「登船作戰」或按 B 發動白刃戰：船型越大（船員多）、受損越輕勝率越高，獲勝後可選擇「佔領戰船」或「炸沉敵艦」！</div>
+              <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 齊射 · B 登船 · 1/2 換彈 · Tab 切換戰艦 · C 切換視角。</div>
             </div>
           </div>
         </div>

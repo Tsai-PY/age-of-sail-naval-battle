@@ -14,6 +14,7 @@ export interface ShipClassSpec {
   scale: number;
   maxHullHp: number;
   maxSailHp: number;
+  maxCrew: number;
   reloadDuration: number; // seconds (2x slower than original 4.6s)
   cannonsPerSide: number;
   cannonRange: number;
@@ -32,6 +33,7 @@ export const SHIP_CLASS_SPECS: Record<ShipClassId, ShipClassSpec> = {
     scale: 0.78,
     maxHullHp: 150,
     maxSailHp: 160,
+    maxCrew: 45,
     reloadDuration: 7.8,
     cannonsPerSide: 3,
     cannonRange: 114,
@@ -48,6 +50,7 @@ export const SHIP_CLASS_SPECS: Record<ShipClassId, ShipClassSpec> = {
     scale: 1.0,
     maxHullHp: 200,
     maxSailHp: 200,
+    maxCrew: 80,
     reloadDuration: 9.2,
     cannonsPerSide: 5,
     cannonRange: 128,
@@ -64,6 +67,7 @@ export const SHIP_CLASS_SPECS: Record<ShipClassId, ShipClassSpec> = {
     scale: 1.24,
     maxHullHp: 280,
     maxSailHp: 240,
+    maxCrew: 135,
     reloadDuration: 10.8,
     cannonsPerSide: 8,
     cannonRange: 146,
@@ -166,6 +170,8 @@ export interface ShipTelemetry {
   maxHullHp: number;
   sailHp: number;
   maxSailHp: number;
+  crew: number;
+  maxCrew: number;
   flooding: number; // 0 to 100
   speedKnots: number;
   waterSpeedKnots: number;
@@ -181,6 +187,32 @@ export interface ShipTelemetry {
   blocksIntact: number;
   blocksTotal: number;
   sinking: boolean;
+  captured?: boolean;
+}
+
+export interface BoardingCandidate {
+  targetUid: string;
+  targetName: string;
+  targetClassLabel: string;
+  distance: number;
+  winChancePct: number;
+}
+
+export interface BoardingState {
+  status: 'fighting' | 'victory_choice';
+  attackerName: string;
+  attackerClassLabel: string;
+  attackerCrew: number;
+  attackerMaxCrew: number;
+  attackerHullPct: number;
+  defenderUid: string;
+  defenderName: string;
+  defenderClassLabel: string;
+  defenderCrew: number;
+  defenderMaxCrew: number;
+  defenderHullPct: number;
+  winChancePct: number;
+  progress: number; // 0..1 during fighting
 }
 
 export interface CombatEvent {
@@ -198,6 +230,9 @@ export interface HudSnapshot {
   player: ShipTelemetry; // currently controlled player ship
   playerShips: ShipTelemetry[];
   enemyShips: ShipTelemetry[];
+  boardingCandidate: BoardingCandidate | null;
+  boarding: BoardingState | null;
+  capturedCount: number;
   windDirDeg: number; // direction wind blows TOWARD (0 = North, 90 = East)
   windSpeedKnots: number;
   currentDirDeg: number; // direction current flows TOWARD
