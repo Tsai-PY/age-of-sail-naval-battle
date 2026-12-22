@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blocksail-duel-v6';
+const CACHE_NAME = 'blocksail-duel-v7';
 const APP_SHELL = [
   './',
   './index.html',

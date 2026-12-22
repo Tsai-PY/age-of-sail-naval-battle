@@ -14,6 +14,7 @@ import {
   ShipClassId,
 } from './types';
 import { OceanSystem } from './ocean';
+import { SkySystem } from './sky';
 import { computeHullBuoyancy, evaluatePointOfSail, normalizeAngle, normalizeDeg } from './physics';
 import { BROADSIDE_ARC_HALF_DEG, ShipColors, VoxelShip } from './voxelShip';
 import { EnemyCaptainAI } from './ai';
@@ -103,7 +104,8 @@ export class NavalBattleEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private ocean: OceanSystem;
-  private skyMesh: THREE.Mesh;
+  private sky: SkySystem;
+  private sunDir = new THREE.Vector3(0.42, 0.28, -0.86).normalize();
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
 
@@ -197,14 +199,14 @@ export class NavalBattleEngine {
     this.windSpeedKnots = preset.windSpeedKnots;
     this.currentSpeedKnots = preset.currentSpeedKnots;
 
-    this.skyMesh = this.createSkyDome(preset.skyTopColor, preset.skyHorizonColor);
-    this.scene.add(this.skyMesh);
+    this.sky = new SkySystem(preset, this.sunDir, this.windDirRad, this.windSpeedKnots);
+    this.scene.add(this.sky.mesh);
 
     this.hemiLight = new THREE.HemisphereLight(0xcbeeff, 0x15405c, 0.95);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(preset.sunColor, 2.0);
-    this.sunLight.position.set(140, 125, -220);
+    this.sunLight = new THREE.DirectionalLight(preset.sunColor, 2.1);
+    this.sunLight.position.copy(this.sunDir).multiplyScalar(280);
     this.scene.add(this.sunLight);
 
     this.flashLight = new THREE.PointLight(0xff9421, 0, 62);
@@ -212,7 +214,7 @@ export class NavalBattleEngine {
 
     this.addHorizonIslands();
 
-    this.ocean = new OceanSystem(preset, this.windDirRad, this.currentDirRad);
+    this.ocean = new OceanSystem(preset, this.sunDir, this.windDirRad, this.currentDirRad);
     this.ocean.addToScene(this.scene);
 
     this.spawnFleets();
@@ -229,40 +231,6 @@ export class NavalBattleEngine {
 
   private get allShips(): VoxelShip[] {
     return [...this.playerShips, ...this.enemyShips];
-  }
-
-  private createSkyDome(topHex: string, horizonHex: string): THREE.Mesh {
-    const geo = new THREE.SphereGeometry(1250, 24, 16);
-    const mat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: {
-        uTop: { value: new THREE.Color(topHex) },
-        uHorizon: { value: new THREE.Color(horizonHex) },
-        uSunDir: { value: new THREE.Vector3(0.48, 0.42, -0.77).normalize() },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uTop;
-        uniform vec3 uHorizon;
-        uniform vec3 uSunDir;
-        varying vec3 vDir;
-        void main() {
-          float h = clamp(vDir.y, 0.0, 1.0);
-          vec3 col = mix(uHorizon, uTop, pow(h, 0.55));
-          float sunDot = max(0.0, dot(normalize(vDir), uSunDir));
-          col += vec3(1.0, 0.94, 0.78) * (pow(sunDot, 120.0) * 1.4 + pow(sunDot, 12.0) * 0.22);
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    });
-    return new THREE.Mesh(geo, mat);
   }
 
   private addHorizonIslands() {
@@ -554,9 +522,7 @@ export class NavalBattleEngine {
   private applySeaPresetVisuals() {
     const preset = SEA_STATE_PRESETS[this.seaStateId];
     this.ocean.applyEnvironment(preset, this.windDirRad, this.currentDirRad, this.currentSpeedKnots);
-    const skyUniforms = (this.skyMesh.material as THREE.ShaderMaterial).uniforms;
-    skyUniforms.uTop.value.set(preset.skyTopColor);
-    skyUniforms.uHorizon.value.set(preset.skyHorizonColor);
+    this.sky.applyEnvironment(preset, this.windDirRad, this.windSpeedKnots);
     this.sunLight.color.set(preset.sunColor);
   }
 
@@ -1505,12 +1471,13 @@ export class NavalBattleEngine {
       dt,
       focus?.x ?? 0,
       focus?.z ?? 0,
+      this.windDirRad,
+      this.windSpeedKnots,
       this.currentDirRad,
       this.currentSpeedKnots
     );
-    this.skyMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
-
     this.updateCamera(dt);
+    this.sky.update(this.simTime, this.camera.position, this.windDirRad, this.windSpeedKnots);
     this.renderer.render(this.scene, this.camera);
 
     this.hudEmitTimer += dt;
