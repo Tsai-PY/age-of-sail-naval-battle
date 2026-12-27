@@ -15,6 +15,7 @@ import {
   SeaStateId,
   ShipClassId,
 } from './types';
+import { BattleContext, BattleResult, CAMPAIGN_CONFIG } from '../campaign/types';
 import { OceanSystem } from './ocean';
 import { SkySystem } from './sky';
 import { computeHullBuoyancy, evaluatePointOfSail, normalizeAngle, normalizeDeg } from './physics';
@@ -152,6 +153,8 @@ export class NavalBattleEngine {
   private playerShotsFired = 0;
   private playerHits = 0;
   private capturedCount = 0;
+  private tacticalTimeScale: 0 | 1 | 2 = 1;
+  private activeBattleContext: BattleContext | null = null;
   private activeBoarding: ActiveBoarding | null = null;
   private grapplingLines: THREE.LineSegments | null = null;
   private events: CombatEvent[] = [];
@@ -375,6 +378,8 @@ export class NavalBattleEngine {
     this.spawnFleets();
 
     this.phase = 'playing';
+    this.activeBattleContext = null;
+    this.tacticalTimeScale = 1;
     this.elapsedSeconds = 0;
     this.playerShotsFired = 0;
     this.playerHits = 0;
@@ -388,6 +393,147 @@ export class NavalBattleEngine {
       modeSpec.playerCount > 1 ? '按 Tab 或點擊船艦卡片可隨時切換兩艘戰艦！' : '掌握風向與洋流搶佔射界！';
     this.pushEvent(`海戰開始（${modeSpec.label}・${pSpec.label}）！${switchHint}`, 'info');
     this.emitHud();
+  }
+
+  public setTacticalTimeScale(scale: 0 | 1 | 2) {
+    this.tacticalTimeScale = scale;
+    this.emitHud();
+  }
+
+  /**
+   * Chapter 7 — Start a 3D Tactical Battle from a Strategic Layer BattleContext
+   */
+  public startFromBattleContext(ctx: BattleContext) {
+    this.audio.unlock();
+    this.activeBattleContext = ctx;
+    this.seaStateId = ctx.seaState;
+    this.difficulty = ctx.difficulty;
+    this.windDirRad = (ctx.windDirDeg * Math.PI) / 180;
+    this.windSpeedKnots = ctx.windSpeedKnots;
+    this.currentDirRad = (ctx.currentDirDeg * Math.PI) / 180;
+    this.currentSpeedKnots = ctx.currentSpeedKnots;
+    this.applySeaPresetVisuals();
+
+    this.clearDynamicEntities();
+    for (const s of this.allShips) this.scene.remove(s.root);
+    this.playerShips = [];
+    this.enemyShips = [];
+    this.aiControllers.clear();
+
+    // Spawn player fleet ships in line-ahead / echelon formation with exact strategic HP/sail/crew
+    ctx.playerShips.forEach((snap, idx) => {
+      const offset = (idx - (ctx.playerShips.length - 1) * 0.5) * 34;
+      const ship = new VoxelShip(
+        snap.id,
+        'player',
+        snap.name,
+        snap.shipClass,
+        PLAYER_PALETTES[idx % PLAYER_PALETTES.length],
+        -60 + offset * 0.45,
+        28 + offset * 0.85,
+        (35 * Math.PI) / 180
+      );
+      ship.hullHp = Math.max(10, Math.min(ship.maxHullHp, snap.hullHp));
+      ship.sailHp = Math.max(15, Math.min(ship.maxSailHp, snap.sailHp));
+      ship.crew = Math.max(8, Math.min(ship.maxCrew, snap.crew));
+      ship.isFlagship = snap.isFlagship;
+      this.playerShips.push(ship);
+      this.scene.add(ship.root);
+      this.aiControllers.set(ship.uid, new EnemyCaptainAI());
+    });
+
+    // Spawn enemy fleet ships with exact strategic HP/sail/crew
+    ctx.enemyShips.forEach((snap, idx) => {
+      const offset = (idx - (ctx.enemyShips.length - 1) * 0.5) * 34;
+      const ship = new VoxelShip(
+        snap.id,
+        'enemy',
+        snap.name,
+        snap.shipClass,
+        ENEMY_PALETTES[idx % ENEMY_PALETTES.length],
+        62 + offset * 0.45,
+        -32 + offset * 0.85,
+        (215 * Math.PI) / 180
+      );
+      ship.hullHp = Math.max(10, Math.min(ship.maxHullHp, snap.hullHp));
+      ship.sailHp = Math.max(15, Math.min(ship.maxSailHp, snap.sailHp));
+      ship.crew = Math.max(8, Math.min(ship.maxCrew, snap.crew));
+      ship.isFlagship = snap.isFlagship;
+      this.enemyShips.push(ship);
+      this.scene.add(ship.root);
+      this.aiControllers.set(ship.uid, new EnemyCaptainAI());
+    });
+
+    this.activePlayerIndex = 0;
+    this.syncAimingArcVisibility();
+
+    this.phase = 'playing';
+    this.tacticalTimeScale = 1;
+    this.elapsedSeconds = 0;
+    this.playerShotsFired = 0;
+    this.playerHits = 0;
+    this.capturedCount = 0;
+    this.clearBoarding();
+    this.events = [];
+
+    this.pushEvent(
+      `戰役交戰！${ctx.playerFleetName}（${ctx.playerShips.length} 艘）對決 ${ctx.enemyFleetName}（${ctx.enemyShips.length} 艘）！`,
+      'info'
+    );
+    this.emitHud();
+  }
+
+  /**
+   * Chapter 7 — Export ship-by-ship BattleResult back to Strategic Layer
+   */
+  public exportBattleResult(
+    overrideOutcome?: BattleResult['outcome']
+  ): BattleResult | null {
+    const ctx = this.activeBattleContext;
+    if (!ctx) return null;
+
+    const all = this.allShips;
+    const shipResults = all.map((s) => {
+      let status: 'alive' | 'sunk' | 'captured' = 'alive';
+      if (s.sinking || s.hullHp <= 0) status = 'sunk';
+      else if (s.captured) status = 'captured';
+      return {
+        id: s.uid,
+        team: s.originalTeam,
+        hullHp: Math.max(0, Math.round(s.hullHp)),
+        sailHp: Math.max(0, Math.round(s.sailHp)),
+        crew: Math.max(0, Math.round(s.crew)),
+        status,
+      };
+    });
+
+    const capturedShipIds = shipResults.filter((r) => r.status === 'captured').map((r) => r.id);
+    const playerFlagshipLost = all.some(
+      (s) => s.originalTeam === 'player' && s.isFlagship && (s.sinking || s.hullHp <= 0)
+    );
+    const enemyFlagshipLost = all.some(
+      (s) => s.originalTeam === 'enemy' && s.isFlagship && (s.sinking || s.hullHp <= 0 || s.captured)
+    );
+
+    const outcome: BattleResult['outcome'] =
+      overrideOutcome ??
+      (this.phase === 'victory'
+        ? 'player_win'
+        : this.phase === 'defeat'
+          ? 'enemy_win'
+          : 'draw');
+
+    return {
+      version: CAMPAIGN_CONFIG.stateVersion,
+      battleId: ctx.battleId,
+      playerFleetId: ctx.playerFleetId,
+      enemyFleetId: ctx.enemyFleetId,
+      outcome,
+      shipResults,
+      capturedShipIds,
+      playerFlagshipLost,
+      enemyFlagshipLost,
+    };
   }
 
   public previewSetup(fleetMode: FleetModeId, playerClass: ShipClassId, enemyClass: ShipClassId) {
@@ -1778,13 +1924,16 @@ export class NavalBattleEngine {
 
   private loop = (nowMs: number) => {
     this.rafId = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, (nowMs - this.lastFrameMs) / 1000);
+    const rawDt = Math.min(0.05, (nowMs - this.lastFrameMs) / 1000);
     this.lastFrameMs = nowMs;
+
+    const timeMult = this.phase === 'playing' ? this.tacticalTimeScale : 1;
+    const dt = rawDt * timeMult;
     this.simTime += dt;
 
     const all = this.allShips;
 
-    if (this.phase === 'playing') {
+    if (this.phase === 'playing' && dt > 0) {
       this.elapsedSeconds += dt;
       this.windDirRad += Math.sin(this.simTime * 0.06) * 0.004 * dt;
 
@@ -1802,32 +1951,34 @@ export class NavalBattleEngine {
       for (const e of this.enemyShips) {
         this.runAiForShip(e, dt);
       }
-    } else {
-      this.orbitYaw += dt * 0.14;
+    } else if (this.phase !== 'playing') {
+      this.orbitYaw += rawDt * 0.14;
       for (const s of all) s.sailLevel = 0.66;
     }
 
-    // Staggered broadside cannon queue
-    for (let i = this.pendingShots.length - 1; i >= 0; i--) {
-      const s = this.pendingShots[i];
-      s.delay -= dt;
-      if (s.delay <= 0) {
-        this.fireSingleCannon(s.ship, s.target, s.side, s.ammo, s.cannonIndex);
-        this.pendingShots.splice(i, 1);
+    if (dt > 0) {
+      // Staggered broadside cannon queue
+      for (let i = this.pendingShots.length - 1; i >= 0; i--) {
+        const s = this.pendingShots[i];
+        s.delay -= dt;
+        if (s.delay <= 0) {
+          this.fireSingleCannon(s.ship, s.target, s.side, s.ammo, s.cannonIndex);
+          this.pendingShots.splice(i, 1);
+        }
       }
-    }
 
-    for (const s of all) {
-      this.updateShipPhysics(s, all, dt);
-    }
+      for (const s of all) {
+        this.updateShipPhysics(s, all, dt);
+      }
 
-    this.updateProjectiles(dt);
-    this.updateParticles(dt);
+      this.updateProjectiles(dt);
+      this.updateParticles(dt);
 
-    this.wakeTimer += dt;
-    if (this.wakeTimer >= 0.16) {
-      this.wakeTimer = 0;
-      for (const s of all) this.spawnWake(s);
+      this.wakeTimer += dt;
+      if (this.wakeTimer >= 0.16) {
+        this.wakeTimer = 0;
+        for (const s of all) this.spawnWake(s);
+      }
     }
 
     const focus = this.activePlayer;
@@ -1841,11 +1992,11 @@ export class NavalBattleEngine {
       this.currentDirRad,
       this.currentSpeedKnots
     );
-    this.updateCamera(dt);
+    this.updateCamera(rawDt);
     this.sky.update(this.simTime, this.camera.position, this.windDirRad, this.windSpeedKnots);
     this.renderer.render(this.scene, this.camera);
 
-    this.hudEmitTimer += dt;
+    this.hudEmitTimer += rawDt;
     if (this.hudEmitTimer >= 0.08) {
       this.hudEmitTimer = 0;
       this.emitHud();
@@ -1895,6 +2046,19 @@ export class NavalBattleEngine {
       boardingCandidate: this.getBoardingCandidate(),
       boarding: boardingState,
       capturedCount: this.capturedCount,
+      tacticalTimeScale: this.tacticalTimeScale,
+      isCampaignBattle: this.activeBattleContext !== null,
+      retreatAllowed: this.activeBattleContext?.retreatAllowed ?? false,
+      minimapShips: this.allShips.map((s) => ({
+        uid: s.uid,
+        team: s.team,
+        x: s.x,
+        z: s.z,
+        headingDeg: Math.round((((s.heading * 180) / Math.PI) % 360 + 360) % 360),
+        isFlagship: s.isFlagship,
+        isActive: s.uid === active.uid,
+        sinking: s.sinking,
+      })),
       windDirDeg: Math.round(normalizeDeg((this.windDirRad * 180) / Math.PI)),
       windSpeedKnots: Math.round(this.windSpeedKnots * 10) / 10,
       currentDirDeg: Math.round(normalizeDeg((this.currentDirRad * 180) / Math.PI)),
@@ -1924,6 +2088,8 @@ export class NavalBattleEngine {
       this.switchPlayerShip();
     } else if (e.code === 'KeyB') {
       this.initiateBoarding();
+    } else if (e.code === 'KeyP') {
+      this.setTacticalTimeScale(this.tacticalTimeScale === 0 ? 1 : 0);
     } else if (e.code === 'Digit1') this.setAmmo('round');
     else if (e.code === 'Digit2') this.setAmmo('chain');
     else if (e.code === 'KeyC') this.cycleCameraMode();

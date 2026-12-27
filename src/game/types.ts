@@ -188,6 +188,18 @@ export interface ShipTelemetry {
   blocksTotal: number;
   sinking: boolean;
   captured?: boolean;
+  isFlagship?: boolean;
+}
+
+export interface MinimapShipDot {
+  uid: string;
+  team: 'player' | 'enemy';
+  x: number;
+  z: number;
+  headingDeg: number;
+  isFlagship: boolean;
+  isActive: boolean;
+  sinking: boolean;
 }
 
 export interface BoardingCandidate {
@@ -233,6 +245,10 @@ export interface HudSnapshot {
   boardingCandidate: BoardingCandidate | null;
   boarding: BoardingState | null;
   capturedCount: number;
+  tacticalTimeScale: 0 | 1 | 2;
+  isCampaignBattle: boolean;
+  retreatAllowed: boolean;
+  minimapShips: MinimapShipDot[];
   windDirDeg: number; // direction wind blows TOWARD (0 = North, 90 = East)
   windSpeedKnots: number;
   currentDirDeg: number; // direction current flows TOWARD

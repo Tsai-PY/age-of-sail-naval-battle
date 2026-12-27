@@ -6,8 +6,14 @@ import {
   Camera,
   Compass,
   Crosshair,
+  FastForward,
   Flag,
   Flame,
+  FolderOpen,
+  LogOut,
+  Map as MapIcon,
+  Pause,
+  Play,
   RotateCcw,
   Settings2,
   Shield,
@@ -24,11 +30,26 @@ import {
   FLEET_MODES,
   FleetModeId,
   HudSnapshot,
+  MinimapShipDot,
   SEA_STATE_PRESETS,
   SHIP_CLASS_SPECS,
   SeaStateId,
   ShipClassId,
 } from './game/types';
+import { CampaignState } from './campaign/types';
+import {
+  applyBattleResult,
+  buildBattleContext,
+  createInitialCampaign,
+  hasSavedCampaign,
+  loadCampaignFromStorage,
+  orderFleetMove,
+  orderFleetReturnToPort,
+  retreatFromEncounter,
+  saveCampaignToStorage,
+  stepCampaign,
+} from './campaign/simulation';
+import { StrategicMapView } from './components/StrategicMapView';
 
 function NauticalCompassRose({
   headingDeg,
@@ -83,6 +104,40 @@ function NauticalCompassRose({
   );
 }
 
+function TacticalMinimap({
+  ships,
+  windDirDeg,
+}: {
+  ships: MinimapShipDot[];
+  windDirDeg: number;
+}) {
+  const scale = 0.13; // Maps +-320m into ~84px
+  return (
+    <div className="glass-panel tactical-minimap" aria-label="戰術小地圖">
+      <svg width="88" height="88" viewBox="-50 -50 100 100">
+        <circle cx="0" cy="0" r="46" fill="rgba(5, 22, 38, 0.85)" stroke="rgba(240, 201, 110, 0.45)" strokeWidth="1.5" />
+        <circle cx="0" cy="0" r="24" fill="none" stroke="rgba(255,255,255,0.1)" strokeDasharray="3 3" />
+        <g transform={`rotate(${windDirDeg})`} opacity="0.45">
+          <line x1="0" y1="36" x2="0" y2="-34" stroke="#38bdf8" strokeWidth="1.5" />
+          <polygon points="0,-40 -4,-31 4,-31" fill="#38bdf8" />
+        </g>
+        {ships.map((s) => {
+          if (s.sinking) return null;
+          const mx = Math.max(-40, Math.min(40, s.x * scale));
+          const mz = Math.max(-40, Math.min(40, s.z * scale));
+          const fill = s.team === 'player' ? (s.isActive ? '#facc15' : '#38bdf8') : '#f87171';
+          return (
+            <g key={s.uid} transform={`translate(${mx}, ${mz}) rotate(${s.headingDeg})`}>
+              <polygon points="0,-6 4,4 0,2 -4,4" fill={fill} stroke="#071e30" strokeWidth="0.8" />
+              {s.isFlagship && <circle cx="0" cy="0" r="7" fill="none" stroke="#facc15" strokeWidth="1.1" />}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
 const SAIL_STEPS = [
   { label: '收帆', val: 0 },
   { label: '戰帆', val: 0.33 },
@@ -103,6 +158,9 @@ export default function App() {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<NavalBattleEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [appMode, setAppMode] = useState<'quick' | 'campaign_map' | 'campaign_battle'>('quick');
+  const [campaign, setCampaign] = useState<CampaignState | null>(null);
+  const [hasSave, setHasSave] = useState<boolean>(() => hasSavedCampaign());
   const [seaState, setSeaState] = useState<SeaStateId>('tradeWinds');
   const [difficulty, setDifficulty] = useState<Difficulty>('veteran');
   const [fleetMode, setFleetMode] = useState<FleetModeId>('1v1');
@@ -111,6 +169,21 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
+
+  // Strategic Campaign real-time loop
+  useEffect(() => {
+    if (appMode !== 'campaign_map') return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.08, (now - last) / 1000);
+      last = now;
+      setCampaign((prev) => (prev ? stepCampaign(prev, dt) : prev));
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [appMode]);
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
@@ -137,7 +210,43 @@ export default function App() {
 
   const handleStart = () => {
     setShowSettings(false);
+    setAppMode('quick');
     engineRef.current?.startBattle(seaState, difficulty, fleetMode, playerClass, enemyClass);
+  };
+
+  const handleStartCampaign = () => {
+    setShowSettings(false);
+    const fresh = createInitialCampaign(difficulty, seaState, true);
+    setCampaign(fresh);
+    setAppMode('campaign_map');
+  };
+
+  const handleLoadCampaign = () => {
+    const loaded = loadCampaignFromStorage();
+    if (loaded) {
+      setCampaign(loaded);
+      setShowSettings(false);
+      setAppMode('campaign_map');
+    }
+  };
+
+  const handleEngageEncounter = () => {
+    if (!campaign) return;
+    const ctx = buildBattleContext(campaign);
+    if (!ctx) return;
+    setAppMode('campaign_battle');
+    engineRef.current?.startFromBattleContext(ctx);
+  };
+
+  const handleReturnToStrategicMap = (overrideOutcome?: 'retreat') => {
+    if (!campaign) return;
+    const result = engineRef.current?.exportBattleResult(overrideOutcome);
+    if (result) {
+      const updated = applyBattleResult(campaign, result);
+      setCampaign(updated);
+      setHasSave(hasSavedCampaign());
+    }
+    setAppMode('campaign_map');
   };
 
   const toggleMute = () => {
@@ -194,7 +303,37 @@ export default function App() {
 
       {isOffline && <div className="offline-banner">離線模式 — 本地海戰模擬運作中</div>}
 
-      {hud && (
+      {/* STRATEGIC CAMPAIGN MAP OVERLAY (P0-1) */}
+      {appMode === 'campaign_map' && campaign && (
+        <StrategicMapView
+          campaign={campaign}
+          hasSave={hasSave}
+          onSelectFleet={(fid) =>
+            setCampaign((prev) => (prev ? { ...prev, selectedFleetId: fid } : prev))
+          }
+          onOrderMove={(fid, x, y) =>
+            setCampaign((prev) => (prev ? orderFleetMove(prev, fid, x, y) : prev))
+          }
+          onOrderReturnPort={(fid, pid) =>
+            setCampaign((prev) => (prev ? orderFleetReturnToPort(prev, fid, pid) : prev))
+          }
+          onSetTimeScale={(scale) =>
+            setCampaign((prev) => (prev ? { ...prev, timeScale: scale } : prev))
+          }
+          onEngageEncounter={handleEngageEncounter}
+          onRetreatEncounter={() =>
+            setCampaign((prev) => (prev ? retreatFromEncounter(prev) : prev))
+          }
+          onSave={() => {
+            if (campaign && saveCampaignToStorage(campaign)) setHasSave(true);
+          }}
+          onLoad={handleLoadCampaign}
+          onRestartCampaign={handleStartCampaign}
+          onExitToMenu={() => setAppMode('quick')}
+        />
+      )}
+
+      {hud && appMode !== 'campaign_map' && (
         <div className="hud-layer">
           {/* TOP BAR */}
           <div className="hud-top">
@@ -217,6 +356,7 @@ export default function App() {
                   >
                     <div className="ship-header">
                       <span className="ship-tag-player">
+                        {ship.isFlagship ? '👑 ' : ''}
                         {ship.name}
                         {hud.playerShips.length > 1 && !ship.sinking && (
                           <span className={`ship-pill ${isActive ? '' : 'ship-pill-ai'}`}>
@@ -261,7 +401,10 @@ export default function App() {
                     className={`ship-card ${ship.sinking ? 'ship-card-sunk' : ''}`}
                   >
                     <div className="ship-header">
-                      <span className="ship-tag-enemy">{ship.name}</span>
+                      <span className="ship-tag-enemy">
+                        {ship.isFlagship ? '👑 ' : ''}
+                        {ship.name}
+                      </span>
                       <span>
                         {ship.hullHp}/{ship.maxHullHp} · <Users size={11} style={{ verticalAlign: '-1px' }} /> {ship.crew}
                       </span>
@@ -291,6 +434,46 @@ export default function App() {
             {/* Compass & Quick Actions */}
             <div className="hud-top-right">
               <div className="top-actions">
+                {hud.phase === 'playing' && (
+                  <>
+                    <button
+                      type="button"
+                      className={`icon-btn ${hud.tacticalTimeScale === 0 ? 'active' : ''}`}
+                      aria-label={hud.tacticalTimeScale === 0 ? '繼續' : '暫停'}
+                      title="戰術暫停 / 繼續 (P)"
+                      onClick={() =>
+                        engineRef.current?.setTacticalTimeScale(
+                          hud.tacticalTimeScale === 0 ? 1 : 0
+                        )
+                      }
+                    >
+                      {hud.tacticalTimeScale === 0 ? <Play size={18} /> : <Pause size={18} />}
+                    </button>
+                    <button
+                      type="button"
+                      className={`icon-btn ${hud.tacticalTimeScale === 2 ? 'active' : ''}`}
+                      aria-label="2倍速"
+                      title="切換 1× / 2× 倍速"
+                      onClick={() =>
+                        engineRef.current?.setTacticalTimeScale(
+                          hud.tacticalTimeScale === 2 ? 1 : 2
+                        )
+                      }
+                    >
+                      <FastForward size={18} />
+                    </button>
+                  </>
+                )}
+                {hud.isCampaignBattle && hud.retreatAllowed && hud.phase === 'playing' && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="撤退回戰略海圖"
+                    onClick={() => handleReturnToStrategicMap('retreat')}
+                  >
+                    <LogOut size={18} />
+                  </button>
+                )}
                 {canSwitchShip && hud.phase === 'playing' && (
                   <button
                     type="button"
@@ -369,6 +552,10 @@ export default function App() {
                   </div>
                 </div>
               </div>
+
+              {hud.phase === 'playing' && (
+                <TacticalMinimap ships={hud.minimapShips} windDirDeg={hud.windDirDeg} />
+              )}
             </div>
           </div>
 
@@ -636,10 +823,11 @@ export default function App() {
       )}
 
       {/* START / VICTORY / DEFEAT / SETTINGS MODAL */}
-      {(hud?.phase === 'menu' ||
-        hud?.phase === 'victory' ||
-        hud?.phase === 'defeat' ||
-        showSettings) && (
+      {appMode !== 'campaign_map' &&
+        (hud?.phase === 'menu' ||
+          hud?.phase === 'victory' ||
+          hud?.phase === 'defeat' ||
+          showSettings) && (
         <div className="modal-backdrop">
           <div className="modal-card" role="dialog" aria-modal="true" aria-label="海戰指揮室">
             <h1 className="modal-title">
@@ -767,7 +955,16 @@ export default function App() {
               </div>
             </div>
 
-            {showSettings && hud?.phase === 'playing' ? (
+            {appMode === 'campaign_battle' &&
+            (hud?.phase === 'victory' || hud?.phase === 'defeat') ? (
+              <button
+                type="button"
+                className="primary-cta"
+                onClick={() => handleReturnToStrategicMap()}
+              >
+                結算戰果並返回戰略海圖
+              </button>
+            ) : showSettings && hud?.phase === 'playing' ? (
               <div className="control-row" style={{ marginTop: 12 }}>
                 <button
                   type="button"
@@ -788,9 +985,39 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <button type="button" className="primary-cta" onClick={handleStart}>
-                {hud?.phase === 'menu' ? '揚帆起航・開始海戰' : '再戰一局'}
-              </button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="primary-cta"
+                  style={{ marginTop: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                  onClick={handleStartCampaign}
+                >
+                  <MapIcon size={20} />
+                  展開戰役模式（戰略海圖＋3D海戰）
+                </button>
+                <div className="control-row">
+                  <button
+                    type="button"
+                    className="nautical-btn"
+                    style={{ flex: 1, minHeight: 48 }}
+                    onClick={handleStart}
+                  >
+                    <span>{hud?.phase === 'menu' ? '快速遭遇戰（單場決鬥）' : '再戰一局（快速戰鬥）'}</span>
+                  </button>
+                  {hasSave && (
+                    <button
+                      type="button"
+                      className="nautical-btn"
+                      style={{ minHeight: 48, padding: '0 14px' }}
+                      onClick={handleLoadCampaign}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <FolderOpen size={16} /> 繼續戰役存檔
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
 
             <div className="tips-box">

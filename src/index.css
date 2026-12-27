@@ -259,6 +259,236 @@ input {
   transform: scale(0.97);
 }
 
+/* ===== STRATEGIC CAMPAIGN MAP LAYER ===== */
+.campaign-shell {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  background: #0b1c2c;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  gap: 8px;
+}
+
+.campaign-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: rgba(7, 25, 42, 0.92);
+  border: 1px solid var(--panel-border);
+}
+
+.campaign-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.campaign-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.campaign-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.campaign-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.speed-group {
+  display: flex;
+  gap: 4px;
+}
+
+.speed-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.campaign-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.parchment-stage {
+  flex: 1;
+  min-width: 0;
+  border-radius: 18px;
+  border: 2px solid rgba(212, 175, 95, 0.55);
+  overflow: hidden;
+  background: #d4b882;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 30px rgba(78, 52, 18, 0.35);
+}
+
+.parchment-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: manipulation;
+}
+
+.campaign-sidebar {
+  width: 310px;
+  max-width: 38vw;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.sidebar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fleet-tab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fleet-tab-btn {
+  width: 100%;
+  align-items: flex-start;
+  padding: 7px 10px;
+  min-height: 44px;
+}
+
+.roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.roster-item {
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shoal-alert {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(234, 179, 8, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  color: #fde047;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.campaign-log-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.log-item {
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+}
+
+.log-warn {
+  color: #fde047;
+  background: rgba(234, 179, 8, 0.12);
+}
+
+.log-battle {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.log-victory {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.14);
+}
+
+.log-time {
+  font-weight: 800;
+  color: var(--gold);
+  margin-right: 4px;
+}
+
+.encounter-box {
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.save-toast {
+  position: absolute;
+  top: max(64px, calc(env(safe-area-inset-top) + 56px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.94);
+  color: #052e16;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* Tactical Minimap */
+.tactical-minimap {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+@media (max-width: 820px) {
+  .campaign-body {
+    flex-direction: column;
+  }
+  .campaign-sidebar {
+    width: 100%;
+    max-width: 100%;
+    max-height: 42dvh;
+  }
+}
+
 .ship-header {
   display: flex;
   justify-content: space-between;

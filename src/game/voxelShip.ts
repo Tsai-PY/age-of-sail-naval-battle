@@ -155,6 +155,8 @@ export class VoxelShip {
   public readonly root: THREE.Group;
   public readonly hullGroup: THREE.Group;
   public captured = false;
+  public isFlagship = false;
+  public readonly originalTeam: 'player' | 'enemy';
 
   // Physics state
   public x: number;
@@ -221,6 +223,7 @@ export class VoxelShip {
   ) {
     this.uid = uid;
     this.team = team;
+    this.originalTeam = team;
     this.name = name;
     this.shipClass = shipClass;
     this.spec = SHIP_CLASS_SPECS[shipClass];
@@ -1076,6 +1079,7 @@ export class VoxelShip {
       blocksTotal: this.hullBlocks.length,
       sinking: this.sinking,
       captured: this.captured,
+      isFlagship: this.isFlagship,
     };
   }
 }
