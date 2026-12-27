@@ -41,6 +41,12 @@ export const CAMPAIGN_CONFIG = {
     medium: 0.02,
     large: 0.03,
   } as Record<ShipClassId, number>,
+  /** Reef damage multiplier relative to shoal (Appendix A: 2x) */
+  reefDamageMultiplier: 2.0,
+  /** Port siege capture radius (same as encounter radius: 6% map width) */
+  portSiegeRadiusRatio: 0.06,
+  /** Post-capture port stabilization period (1 game day = 1440 min, half repair speed) */
+  portStabilizeMinutes: 1440,
   /** Maximum ships per fleet */
   maxShipsPerFleet: 4,
   /** Base strategic sailing speed (map units per game hour) */
@@ -58,7 +64,45 @@ export type FleetStatus =
   | 'returning'
   | 'repairing'
   | 'engaging'
-  | 'retreating';
+  | 'retreating'
+  | 'sieging';
+
+export type WaterType = 'deep' | 'channel' | 'shoal' | 'reef' | 'port' | 'land';
+
+export interface HydroQueryResult {
+  waterType: WaterType;
+  depthM: number;
+  label: string;
+}
+
+export interface LandPolygon {
+  id: string;
+  name: string;
+  points: [number, number][];
+}
+
+export interface MapLabel {
+  id: string;
+  text: string;
+  subtext?: string;
+  x: number;
+  y: number;
+  kind: 'land' | 'sea';
+}
+
+export interface DeepChannelPath {
+  id: string;
+  label?: string;
+  points: [number, number][];
+}
+
+export interface ReefHazard {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
+}
 
 export interface CampaignShip {
   id: string;
@@ -90,6 +134,8 @@ export interface CampaignFleet {
   cooldownMinutes: number;
   forcedEngageMinutes: number;
   inShoals: boolean;
+  inReef: boolean;
+  siegePortId: string | null;
 }
 
 export interface CampaignPort {
@@ -98,8 +144,20 @@ export interface CampaignPort {
   team: 'player' | 'enemy' | 'neutral';
   x: number;
   y: number;
+  /** Fortified port ('堡') with stronger coastal batteries */
+  isFort?: boolean;
   /** Port supply level 0..100 (P1-4 merchant supply lines) */
   supply: number;
+  /** Port garrison strength 0..100 (P1-7 port siege) */
+  garrison?: number;
+  /** Fort battery firepower (damage/hr during siege) */
+  fortFirepower?: number;
+  /** Capture progress 0..100 (P1-7) */
+  captureProgress?: number;
+  /** Simultaneous repair berth capacity (small port 2, fort port 4) */
+  berthCapacity?: number;
+  /** Game minute until post-capture stabilization ends (half repair rate) */
+  stabilizeUntilMinutes?: number;
 }
 
 export interface MerchantConvoy {
@@ -157,8 +215,12 @@ export interface CampaignState {
   ports: CampaignPort[];
   merchants: MerchantConvoy[];
   merchantSpawnTimerMinutes: number;
+  landPolygons: LandPolygon[];
+  channels: DeepChannelPath[];
+  mapLabels: MapLabel[];
   islands: MapCircleZone[];
   shoals: MapCircleZone[];
+  reefs: ReefHazard[];
   selectedFleetId: string | null;
   pendingEncounter: PendingEncounter | null;
   outcome: 'ongoing' | 'victory' | 'defeat';
@@ -168,6 +230,7 @@ export interface CampaignState {
     shipsSunkEnemy: number;
     shipsLostPlayer: number;
     merchantsIntercepted: number;
+    portsCaptured: number;
   };
   events: CampaignEventLog[];
   nextEventId: number;

@@ -16,6 +16,8 @@ export interface ShipClassSpec {
   maxHullHp: number;
   maxSailHp: number;
   maxCrew: number;
+  /** Ship draft in meters (Chapter 21.3.2: Small 3m / Medium 5m / Large 7m) */
+  draftM: number;
   reloadDuration: number; // seconds (2x slower than original 4.6s)
   cannonsPerSide: number;
   cannonRange: number;
@@ -30,11 +32,12 @@ export const SHIP_CLASS_SPECS: Record<ShipClassId, ShipClassSpec> = {
     id: 'small',
     label: '小型輕快艦',
     shortLabel: '小型',
-    description: '高機動、轉向靈活、每舷 3 砲',
+    description: '高機動、吃水淺(3m)、每舷 3 砲',
     scale: 0.78,
     maxHullHp: 150,
     maxSailHp: 160,
     maxCrew: 45,
+    draftM: 3,
     reloadDuration: 7.8,
     cannonsPerSide: 3,
     cannonRange: 114,
@@ -47,11 +50,12 @@ export const SHIP_CLASS_SPECS: Record<ShipClassId, ShipClassSpec> = {
     id: 'medium',
     label: '中型雙桅艦',
     shortLabel: '中型',
-    description: '均衡火力與機動、每舷 5 砲',
+    description: '均衡火力、吃水 5m、每舷 5 砲',
     scale: 1.0,
     maxHullHp: 200,
     maxSailHp: 200,
     maxCrew: 80,
+    draftM: 5,
     reloadDuration: 9.2,
     cannonsPerSide: 5,
     cannonRange: 128,
@@ -64,11 +68,12 @@ export const SHIP_CLASS_SPECS: Record<ShipClassId, ShipClassSpec> = {
     id: 'large',
     label: '大型重裝艦',
     shortLabel: '大型',
-    description: '厚重裝甲與猛烈火力、每舷 8 砲',
+    description: '重砲火力、吃水深(7m)、每舷 8 砲',
     scale: 1.24,
     maxHullHp: 280,
     maxSailHp: 240,
     maxCrew: 135,
+    draftM: 7,
     reloadDuration: 10.8,
     cannonsPerSide: 8,
     cannonRange: 146,

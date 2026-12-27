@@ -223,8 +223,12 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
             onClick={() =>
               setScenario({
                 ...scenario,
+                landPolygons: [],
+                channels: [],
+                mapLabels: [],
                 islands: [],
                 shoals: [],
+                reefs: [],
                 ports: [],
                 fleets: [],
               })

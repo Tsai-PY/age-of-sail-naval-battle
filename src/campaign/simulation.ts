@@ -9,6 +9,7 @@ import {
   CampaignPort,
   CampaignShip,
   CampaignState,
+  HydroQueryResult,
 } from './types';
 
 export function formatCampaignClock(gameMinutes: number): { day: number; timeText: string } {
@@ -18,6 +19,55 @@ export function formatCampaignClock(gameMinutes: number): { day: number; timeTex
   const hh = String(Math.floor(minsOfDay / 60)).padStart(2, '0');
   const mm = String(minsOfDay % 60).padStart(2, '0');
   return { day, timeText: `${hh}:${mm}` };
+}
+
+/**
+ * Ray-casting point-in-polygon check for realistic v1.2 coastlines
+ */
+export function pointInPolygon(x: number, y: number, pts: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0];
+    const yi = pts[i][1];
+    const xj = pts[j][0];
+    const yj = pts[j][1];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-6) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Chapter 21.3.1 — Unified Hydrography Query
+ */
+export function queryHydro(state: CampaignState, x: number, y: number): HydroQueryResult {
+  // Ports sit on coastlines so check port basin first!
+  for (const p of state.ports) {
+    if (Math.hypot(x - p.x, y - p.y) <= 26) {
+      return { waterType: 'port', depthM: 12, label: p.name };
+    }
+  }
+  for (const poly of state.landPolygons) {
+    if (pointInPolygon(x, y, poly.points)) {
+      return { waterType: 'land', depthM: 0, label: poly.name };
+    }
+  }
+  for (const isl of state.islands) {
+    if (Math.hypot(x - isl.x, y - isl.y) < isl.radius) {
+      return { waterType: 'land', depthM: 0, label: isl.name };
+    }
+  }
+  for (const rf of state.reefs) {
+    if (Math.hypot(x - rf.x, y - rf.y) < rf.radius) {
+      return { waterType: 'reef', depthM: 2.8, label: rf.name };
+    }
+  }
+  for (const sh of state.shoals) {
+    if (Math.hypot(x - sh.x, y - sh.y) < sh.radius) {
+      return { waterType: 'shoal', depthM: 5.2, label: sh.name };
+    }
+  }
+  return { waterType: 'deep', depthM: 22, label: '深水海域' };
 }
 
 function makeShip(
@@ -73,7 +123,7 @@ export function createInitialCampaign(
   const ships: Record<string, CampaignShip> = {};
   const fleets: CampaignFleet[] = [];
 
-  scenario.fleets.forEach((fDef, fIdx) => {
+  scenario.fleets.forEach((fDef) => {
     const shipIds: string[] = [];
     fDef.ships.forEach((sDef, sIdx) => {
       const sid = `${fDef.id}-s${sIdx}`;
@@ -86,16 +136,18 @@ export function createInitialCampaign(
       team: fDef.team,
       x: fDef.x,
       y: fDef.y,
-      headingDeg: fDef.team === 'player' ? 55 : 235,
-      destX: fDef.team === 'enemy' ? Math.max(120, fDef.x - 90 + fIdx * 12) : null,
-      destY: fDef.team === 'enemy' ? Math.max(90, Math.min(540, fDef.y + (fIdx % 2 === 0 ? 25 : -25))) : null,
+      headingDeg: fDef.team === 'player' ? 65 : 245,
+      destX: null,
+      destY: null,
       targetPortId: null,
       dockedPortId: null,
-      status: fDef.team === 'enemy' ? 'sailing' : 'idle',
+      status: 'idle',
       shipIds,
       cooldownMinutes: 0,
       forcedEngageMinutes: 0,
       inShoals: false,
+      inReef: false,
+      siegePortId: null,
     });
   });
 
@@ -112,17 +164,35 @@ export function createInitialCampaign(
     autoSave: CAMPAIGN_CONFIG.autoSaveDefault,
     gameMinutes: 360, // Day 1, 06:00
     timeScale: 1,
-    windDirDeg: 68,
+    windDirDeg: scenario.defaultWindDirDeg ?? 68,
     windSpeedKnots: preset.windSpeedKnots,
-    currentDirDeg: 152,
+    currentDirDeg: ((scenario.defaultWindDirDeg ?? 68) + 45) % 360,
     currentSpeedKnots: preset.currentSpeedKnots,
     ships,
     fleets,
-    ports: scenario.ports.map((p) => ({ ...p, supply: p.supply ?? 75 })),
+    ports: scenario.ports.map((p) => ({
+      ...p,
+      supply: p.supply ?? 75,
+      garrison: p.garrison ?? (p.isFort ? 95 : 55),
+      fortFirepower: p.fortFirepower ?? (p.isFort ? 18 : 8),
+      captureProgress: p.captureProgress ?? 0,
+      berthCapacity: p.berthCapacity ?? (p.isFort ? 4 : 2),
+      stabilizeUntilMinutes: p.stabilizeUntilMinutes ?? 0,
+    })),
     merchants: [],
     merchantSpawnTimerMinutes: 240,
+    landPolygons: (scenario.landPolygons ?? []).map((lp) => ({
+      ...lp,
+      points: lp.points.map((pt) => [pt[0], pt[1]] as [number, number]),
+    })),
+    channels: (scenario.channels ?? []).map((ch) => ({
+      ...ch,
+      points: ch.points.map((pt) => [pt[0], pt[1]] as [number, number]),
+    })),
+    mapLabels: (scenario.mapLabels ?? []).map((lb) => ({ ...lb })),
     islands: scenario.islands.map((i) => ({ ...i })),
     shoals: scenario.shoals.map((s) => ({ ...s })),
+    reefs: (scenario.reefs ?? []).map((r) => ({ ...r })),
     selectedFleetId: firstPlayerFleet,
     pendingEncounter: null,
     outcome: 'ongoing',
@@ -132,6 +202,7 @@ export function createInitialCampaign(
       shipsSunkEnemy: 0,
       shipsLostPlayer: 0,
       merchantsIntercepted: 0,
+      portsCaptured: 0,
     },
     events: [],
     nextEventId: 1,
@@ -140,7 +211,7 @@ export function createInitialCampaign(
   const adm = ADMIRAL_PROFILES[chosenAdmiral];
   addEvent(
     state,
-    `「${scenario.name}」展開！敵方統帥為 ${adm.name}（${adm.styleTag}），攔截商船可奪取港口補給！`,
+    `「${scenario.name}」展開！敵帥 ${adm.name}（${adm.styleTag}）。大型艦吃水 7m 須走深水航道，點選敵港可發動攻港佔領！`,
     'info'
   );
   return state;
@@ -170,7 +241,15 @@ export function fleetHasFlagship(state: CampaignState, fleet: CampaignFleet): bo
   return getFleetShips(state, fleet).some((s) => s.isFlagship);
 }
 
-function getFleetSpeedPerHour(state: CampaignState, fleet: CampaignFleet, headingRad: number): number {
+/**
+ * Chapter 21.3.2: Speed governed by slowest ship, sail health, wind alignment, AND water depth vs draft!
+ */
+function getFleetSpeedPerHour(
+  state: CampaignState,
+  fleet: CampaignFleet,
+  headingRad: number,
+  hydro: HydroQueryResult
+): number {
   const list = getFleetShips(state, fleet);
   if (list.length === 0) return 0;
 
@@ -178,7 +257,16 @@ function getFleetSpeedPerHour(state: CampaignState, fleet: CampaignFleet, headin
   for (const s of list) {
     const sp = SHIP_CLASS_SPECS[s.shipClass];
     const sailFactor = 0.45 + 0.55 * (s.sailHp / s.maxSailHp);
-    const spd = sp.speedMult * sailFactor;
+    let hydroMult = 1.0;
+
+    if (hydro.waterType === 'shoal') {
+      hydroMult = s.shipClass === 'small' ? 0.9 : s.shipClass === 'medium' ? 0.6 : 0.3;
+    } else if (hydro.waterType === 'reef') {
+      // Medium & Large ships ground heavily on reefs (crawling at 14% to extricate!)
+      hydroMult = s.shipClass === 'small' ? 0.6 : 0.14;
+    }
+
+    const spd = sp.speedMult * sailFactor * hydroMult;
     if (spd < slowest) slowest = spd;
   }
 
@@ -200,10 +288,11 @@ export function orderFleetMove(
   const fleet = next.fleets.find((f) => f.id === fleetId && f.team === 'player');
   if (!fleet || fleet.shipIds.length === 0) return state;
 
-  fleet.destX = Math.max(24, Math.min(CAMPAIGN_CONFIG.mapWidth - 24, destX));
-  fleet.destY = Math.max(24, Math.min(CAMPAIGN_CONFIG.mapHeight - 24, destY));
+  fleet.destX = Math.max(20, Math.min(CAMPAIGN_CONFIG.mapWidth - 20, destX));
+  fleet.destY = Math.max(20, Math.min(CAMPAIGN_CONFIG.mapHeight - 20, destY));
   fleet.targetPortId = null;
   fleet.dockedPortId = null;
+  fleet.siegePortId = null;
   fleet.status = 'sailing';
   return next;
 }
@@ -232,20 +321,44 @@ export function orderFleetReturnToPort(
   fleet.destY = target.y;
   fleet.targetPortId = target.id;
   fleet.dockedPortId = null;
+  fleet.siegePortId = null;
   fleet.status = 'returning';
-  addEvent(next, `${fleet.name} 奉命駛往 ${target.name} 維修補給。`, 'info');
+  addEvent(next, `${fleet.name} 奉命駛往 ${target.name} 維修補員。`, 'info');
   return next;
 }
 
 /**
- * P1-1: Split off a non-flagship ship (or last ship) into a new independent fleet
+ * Chapter 21.4.2 (P1-7): Order player fleet to sail to & besiege an enemy port!
  */
+export function orderFleetSiegePort(
+  state: CampaignState,
+  fleetId: string,
+  portId: string
+): CampaignState {
+  const next = structuredClone(state);
+  const fleet = next.fleets.find((f) => f.id === fleetId && f.team === 'player');
+  const port = next.ports.find((p) => p.id === portId && p.team !== 'player');
+  if (!fleet || !port || fleet.shipIds.length === 0) return state;
+
+  fleet.destX = port.x;
+  fleet.destY = port.y;
+  fleet.targetPortId = port.id;
+  fleet.dockedPortId = null;
+  fleet.siegePortId = port.id;
+  fleet.status = 'sailing';
+  addEvent(
+    next,
+    `⚔️ ${fleet.name} 奉命進攻 ${port.name}（守軍 ${Math.round(port.garrison ?? 60)}，${port.isFort ? '要塞砲台強' : '一般港口'}）！`,
+    'battle'
+  );
+  return next;
+}
+
 export function splitFleet(state: CampaignState, fleetId: string): CampaignState {
   const next = structuredClone(state);
   const fleet = next.fleets.find((f) => f.id === fleetId && f.team === 'player');
   if (!fleet || fleet.shipIds.length < 2) return state;
 
-  // Prefer splitting off a non-flagship ship
   const shipIdToSplit =
     fleet.shipIds.find((id) => !next.ships[id]?.isFlagship) ?? fleet.shipIds[fleet.shipIds.length - 1];
   fleet.shipIds = fleet.shipIds.filter((id) => id !== shipIdToSplit);
@@ -258,8 +371,8 @@ export function splitFleet(state: CampaignState, fleetId: string): CampaignState
     id: newId,
     name: `${splitShip?.name ?? '分遣艦'} 分遣隊`,
     team: 'player',
-    x: Math.min(CAMPAIGN_CONFIG.mapWidth - 30, fleet.x + 28),
-    y: Math.min(CAMPAIGN_CONFIG.mapHeight - 30, fleet.y + 22),
+    x: Math.min(CAMPAIGN_CONFIG.mapWidth - 30, fleet.x + 24),
+    y: Math.min(CAMPAIGN_CONFIG.mapHeight - 30, fleet.y + 18),
     headingDeg: fleet.headingDeg,
     destX: null,
     destY: null,
@@ -270,6 +383,8 @@ export function splitFleet(state: CampaignState, fleetId: string): CampaignState
     cooldownMinutes: 0,
     forcedEngageMinutes: 0,
     inShoals: false,
+    inReef: false,
+    siegePortId: null,
   };
   next.fleets.push(newFleet);
   next.selectedFleetId = newId;
@@ -277,9 +392,6 @@ export function splitFleet(state: CampaignState, fleetId: string): CampaignState
   return next;
 }
 
-/**
- * P1-1: Find a nearby allied fleet that can merge with `fleetId`
- */
 export function findMergeableFleet(state: CampaignState, fleetId: string): CampaignFleet | null {
   const fleet = state.fleets.find((f) => f.id === fleetId && f.team === 'player');
   if (!fleet || fleet.shipIds.length === 0) return null;
@@ -326,18 +438,14 @@ function findNearestFriendlyPort(state: CampaignState, fleet: CampaignFleet): Ca
   );
 }
 
-/**
- * P1-4: Spawn & move Merchant Supply Convoys + Interception
- */
 function updateMerchantConvoys(state: CampaignState, deltaGameMinutes: number, deltaGameHours: number) {
   state.merchantSpawnTimerMinutes -= deltaGameMinutes;
   if (state.merchantSpawnTimerMinutes <= 0 && state.merchants.length < 4) {
-    state.merchantSpawnTimerMinutes = 420; // Spawn every ~7 game hours
+    state.merchantSpawnTimerMinutes = 420;
     const pPorts = state.ports.filter((p) => p.team === 'player');
     const ePorts = state.ports.filter((p) => p.team === 'enemy');
     const nPorts = state.ports.filter((p) => p.team === 'neutral');
 
-    // Player merchant: Port A -> Port B or Neutral
     if (pPorts.length >= 2 && !state.merchants.some((m) => m.team === 'player')) {
       state.merchants.push({
         id: `mc-p-${Date.now().toString(36).slice(-4)}`,
@@ -349,7 +457,6 @@ function updateMerchantConvoys(state: CampaignState, deltaGameMinutes: number, d
         supplyCargo: 32,
       });
     }
-    // Enemy merchant: Enemy Port -> Neutral Port (or reverse)
     if (ePorts.length >= 1 && nPorts.length >= 1 && !state.merchants.some((m) => m.team === 'enemy')) {
       state.merchants.push({
         id: `mc-e-${Date.now().toString(36).slice(-4)}`,
@@ -388,7 +495,6 @@ function updateMerchantConvoys(state: CampaignState, deltaGameMinutes: number, d
     m.x += (dx / dist) * Math.min(dist, speed * deltaGameHours);
     m.y += (dy / dist) * Math.min(dist, speed * deltaGameHours);
 
-    // Check interception by opposing fleets!
     const opposingFleets = state.fleets.filter(
       (f) => f.team !== m.team && f.shipIds.length > 0 && f.status !== 'repairing'
     );
@@ -404,7 +510,7 @@ function updateMerchantConvoys(state: CampaignState, deltaGameMinutes: number, d
           state.stats.merchantsIntercepted += 1;
           addEvent(
             state,
-            `💰 ${f.name} 成功攔截敵方補給商船！奪取 +${m.supplyCargo} 補給送往 ${nearestPort?.name ?? '友港'}！`,
+            `💰 ${f.name} 成功攔截敵方商船！奪取 +${m.supplyCargo} 補給送往 ${nearestPort?.name ?? '友港'}！`,
             'victory'
           );
         } else {
@@ -413,9 +519,7 @@ function updateMerchantConvoys(state: CampaignState, deltaGameMinutes: number, d
         break;
       }
     }
-    if (intercepted) {
-      state.merchants.splice(i, 1);
-    }
+    if (intercepted) state.merchants.splice(i, 1);
   }
 }
 
@@ -424,8 +528,6 @@ function updateEnemyStrategicAI(state: CampaignState) {
   const diffMult = state.difficulty === 'admiral' ? 1.2 : state.difficulty === 'novice' ? 0.8 : 1.0;
   const detectRadius =
     CAMPAIGN_CONFIG.mapWidth * CAMPAIGN_CONFIG.aiDetectRadiusRatio * admiral.detectMult * diffMult;
-
-  // Caution shifts the HP threshold at which the Admiral returns to port!
   const repairThreshold = CAMPAIGN_CONFIG.aiRepairThreshold + (admiral.caution - 0.35) * 0.35;
 
   const playerFleets = state.fleets.filter(
@@ -439,11 +541,9 @@ function updateEnemyStrategicAI(state: CampaignState) {
 
     if (ef.status === 'repairing') {
       if (hpRatio >= CAMPAIGN_CONFIG.aiResumeThreshold) {
-        ef.status = 'sailing';
+        ef.status = 'idle';
         ef.dockedPortId = null;
         ef.targetPortId = null;
-        ef.destX = 350 + Math.random() * 450;
-        ef.destY = 120 + Math.random() * 420;
         addEvent(state, `${ef.name} 維修完畢，再度出港巡弋！`, 'warn');
       }
       continue;
@@ -462,7 +562,6 @@ function updateEnemyStrategicAI(state: CampaignState) {
 
     if (ef.status === 'returning' || ef.status === 'retreating') continue;
 
-    // Score nearby player fleets (Nelson prioritizes player's flagship fleet!)
     let bestTarget: CampaignFleet | null = null;
     let bestScore = -1;
     for (const pf of playerFleets) {
@@ -488,14 +587,13 @@ function updateEnemyStrategicAI(state: CampaignState) {
       }
     }
 
+    // Patrol along deep-water waypoints (avoiding land, shoals & reefs!)
     if (ef.status === 'idle' || ef.destX === null || ef.destY === null) {
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const wx = 180 + Math.random() * 720;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const wx = 120 + Math.random() * 760;
         const wy = 90 + Math.random() * 460;
-        const hitsHazard =
-          state.islands.some((isl) => Math.hypot(wx - isl.x, wy - isl.y) < isl.radius + 26) ||
-          state.shoals.some((sh) => Math.hypot(wx - sh.x, wy - sh.y) < sh.radius + 18);
-        if (!hitsHazard) {
+        const h = queryHydro(state, wx, wy);
+        if (h.waterType === 'deep') {
           ef.destX = wx;
           ef.destY = wy;
           ef.status = 'sailing';
@@ -522,6 +620,10 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
   updateMerchantConvoys(next, deltaGameMinutes, deltaGameHours);
   updateEnemyStrategicAI(next);
 
+  // Track which ports are actively besieged this tick
+  const besiegedPortIds = new Set<string>();
+  const siegeRadius = CAMPAIGN_CONFIG.mapWidth * CAMPAIGN_CONFIG.portSiegeRadiusRatio;
+
   for (const fleet of next.fleets) {
     if (fleet.shipIds.length === 0) continue;
 
@@ -532,50 +634,110 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
       fleet.forcedEngageMinutes = Math.max(0, fleet.forcedEngageMinutes - deltaGameMinutes);
     }
 
-    // Port Repairing (P0-3 + P1-4 supply constraint)
+    // Chapter 21.4.2: Port Siege & Capture Progression
+    if (fleet.status === 'sieging' && fleet.siegePortId) {
+      const port = next.ports.find((p) => p.id === fleet.siegePortId);
+      if (!port || port.team === fleet.team) {
+        fleet.status = 'idle';
+        fleet.siegePortId = null;
+        continue;
+      }
+      besiegedPortIds.add(port.id);
+
+      const fleetCrew = getFleetTotalCrew(next, fleet);
+      const firePower = fleet.shipIds.length * 14 + fleetCrew * 0.14;
+      const fortPower = port.fortFirepower ?? (port.isFort ? 18 : 8);
+
+      // Fort batteries damage attacking ships
+      for (const sid of fleet.shipIds) {
+        const s = next.ships[sid];
+        if (!s) continue;
+        s.hullHp = Math.max(8, s.hullHp - (fortPower / Math.max(1, fleet.shipIds.length)) * deltaGameHours * 0.55);
+      }
+
+      // Fleet suppresses garrison & builds capture progress
+      port.garrison = Math.max(0, (port.garrison ?? 60) - firePower * deltaGameHours * 0.55);
+      const capRate = port.garrison <= 25 ? 28 : 11;
+      port.captureProgress = Math.min(100, (port.captureProgress ?? 0) + capRate * deltaGameHours);
+
+      if (port.captureProgress >= 100 && port.garrison <= 15) {
+        port.team = fleet.team;
+        port.captureProgress = 0;
+        port.garrison = 45;
+        port.stabilizeUntilMinutes = next.gameMinutes + CAMPAIGN_CONFIG.portStabilizeMinutes;
+        fleet.status = 'repairing';
+        fleet.dockedPortId = port.id;
+        fleet.siegePortId = null;
+        if (fleet.team === 'player') {
+          next.stats.portsCaptured += 1;
+          addEvent(
+            next,
+            `🚩 攻港成功！${fleet.name} 佔領了 ${port.name}！現已轉為我方修船補員據點（整備期 1 日）！`,
+            'victory'
+          );
+        } else {
+          addEvent(next, `⚠️ ${port.name} 遭到敵軍攻陷！`, 'warn');
+        }
+      }
+      continue;
+    }
+
+    // Chapter 21.4.1: Port Repairing (berthCapacity + supply + stabilization period)
     if (fleet.status === 'repairing' && fleet.dockedPortId) {
       const port = next.ports.find((p) => p.id === fleet.dockedPortId);
       const isOwnPort = port?.team === fleet.team;
       const hasSupply = !port || port.supply > 5;
       const supplyFactor = hasSupply ? 1.0 : 0.25;
+      const stabilizeFactor =
+        port && (port.stabilizeUntilMinutes ?? 0) > next.gameMinutes ? 0.5 : 1.0;
+      const berthLimit = port?.berthCapacity ?? 2;
 
       const hullRate =
         (isOwnPort
           ? CAMPAIGN_CONFIG.portRepairRatePlayer
-          : CAMPAIGN_CONFIG.portRepairRateNeutral) * supplyFactor;
+          : CAMPAIGN_CONFIG.portRepairRateNeutral) *
+        supplyFactor *
+        stabilizeFactor;
       const crewRate =
         (isOwnPort
           ? CAMPAIGN_CONFIG.crewRecoverRatePlayer
-          : CAMPAIGN_CONFIG.crewRecoverRateNeutral) * supplyFactor;
+          : CAMPAIGN_CONFIG.crewRecoverRateNeutral) *
+        supplyFactor *
+        stabilizeFactor;
 
       let allFull = true;
       let anyRepaired = false;
+      let repairingCount = 0;
       for (const sid of fleet.shipIds) {
         const s = next.ships[sid];
         if (!s) continue;
-        const prevHp = s.hullHp;
-        const prevCrew = s.crew;
+        const needsWork =
+          s.hullHp < s.maxHullHp - 0.5 ||
+          s.crew < s.maxCrew - 0.5 ||
+          s.sailHp < s.maxSailHp - 0.5;
+        if (!needsWork) continue;
+        allFull = false;
+        if (repairingCount >= berthLimit) continue; // Queued waiting for berth!
+        repairingCount++;
         s.hullHp = Math.min(s.maxHullHp, s.hullHp + s.maxHullHp * hullRate * deltaGameDays);
         s.sailHp = Math.min(
           s.maxSailHp,
           s.sailHp + s.maxSailHp * hullRate * CAMPAIGN_CONFIG.portSailRepairMultiplier * deltaGameDays
         );
         s.crew = Math.min(s.maxCrew, s.crew + s.maxCrew * crewRate * deltaGameDays);
-        if (s.hullHp > prevHp + 0.01 || s.crew > prevCrew + 0.01) anyRepaired = true;
-        if (s.hullHp < s.maxHullHp - 0.5 || s.crew < s.maxCrew - 0.5 || s.sailHp < s.maxSailHp - 0.5) {
-          allFull = false;
-        }
+        anyRepaired = true;
       }
       if (anyRepaired && port && port.supply > 0) {
         port.supply = Math.max(0, port.supply - 14 * deltaGameDays);
       }
       if (allFull && fleet.team === 'player') {
-        addEvent(next, `${fleet.name} 在港口維修補給完畢，已恢復滿編戰力！`, 'info');
+        addEvent(next, `${fleet.name} 在 ${port?.name ?? '港口'} 維修補員完畢，已恢復滿編！`, 'info');
         fleet.status = 'idle';
       }
       continue;
     }
 
+    // Sailing / Returning / Retreating movement
     if (
       (fleet.status === 'sailing' ||
         fleet.status === 'returning' ||
@@ -587,7 +749,15 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
       const dy = fleet.destY - fleet.y;
       const dist = Math.hypot(dx, dy);
 
-      if (dist <= 6) {
+      // Check if arriving at siege target port
+      if (fleet.siegePortId && dist <= siegeRadius * 0.72) {
+        fleet.status = 'sieging';
+        fleet.destX = null;
+        fleet.destY = null;
+        continue;
+      }
+
+      if (dist <= 8) {
         fleet.x = fleet.destX;
         fleet.y = fleet.destY;
         fleet.destX = null;
@@ -599,53 +769,81 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
           if (fleet.team === 'player') {
             const p = next.ports.find((pt) => pt.id === fleet.targetPortId);
             const lowWarn = p && p.supply <= 10 ? '（⚠️ 補給偏低，維修速率受限）' : '';
-            addEvent(next, `${fleet.name} 抵達 ${p?.name ?? '港口'} 開始維修補給${lowWarn}。`, 'info');
+            addEvent(next, `${fleet.name} 進入 ${p?.name ?? '港口'} 開始修船與補充船員${lowWarn}。`, 'info');
           }
         } else {
           fleet.status = 'idle';
         }
       } else {
+        const curHydro = queryHydro(next, fleet.x, fleet.y);
         const headingRad = Math.atan2(dx, -dy);
         fleet.headingDeg = Math.round(((headingRad * 180) / Math.PI + 360) % 360);
-        const speed = getFleetSpeedPerHour(next, fleet, headingRad);
+        const speed = getFleetSpeedPerHour(next, fleet, headingRad, curHydro);
         const stepDist = Math.min(dist, speed * deltaGameHours);
-        let nx = fleet.x + (dx / dist) * stepDist;
-        let ny = fleet.y + (dy / dist) * stepDist;
+        const candX = Math.max(16, Math.min(CAMPAIGN_CONFIG.mapWidth - 16, fleet.x + (dx / dist) * stepDist));
+        const candY = Math.max(16, Math.min(CAMPAIGN_CONFIG.mapHeight - 16, fleet.y + (dy / dist) * stepDist));
 
-        for (const isl of next.islands) {
-          const ix = nx - isl.x;
-          const iy = ny - isl.y;
-          const idist = Math.hypot(ix, iy);
-          const minR = isl.radius + 12;
-          if (idist < minR && idist > 0.01) {
-            nx = isl.x + (ix / idist) * minR;
-            ny = isl.y + (iy / idist) * minR;
+        // Coastline polygon & island collision check (never sail through land!)
+        const nextHydro = queryHydro(next, candX, candY);
+        if (nextHydro.waterType !== 'land') {
+          fleet.x = candX;
+          fleet.y = candY;
+        } else {
+          // Try sliding along X or Y tangent to skirt the coastline smoothly
+          if (queryHydro(next, candX, fleet.y).waterType !== 'land') {
+            fleet.x = candX;
+          } else if (queryHydro(next, fleet.x, candY).waterType !== 'land') {
+            fleet.y = candY;
+          } else {
+            // Blocked directly by coastline
+            fleet.destX = null;
+            fleet.destY = null;
+            fleet.status = 'idle';
           }
         }
-
-        fleet.x = Math.max(18, Math.min(CAMPAIGN_CONFIG.mapWidth - 18, nx));
-        fleet.y = Math.max(18, Math.min(CAMPAIGN_CONFIG.mapHeight - 18, ny));
       }
     }
 
-    const nowInShoals = next.shoals.some(
-      (sh) => Math.hypot(fleet.x - sh.x, fleet.y - sh.y) < sh.radius
-    );
-    if (nowInShoals && !fleet.inShoals && fleet.team === 'player') {
-      addEvent(next, `⚠️ 警告：${fleet.name} 駛入淺灘危險水域！大型戰艦船體正加速受損！`, 'warn');
+    // Chapter 21.3.2: Hydrography hazard check (Shoals & Reefs)
+    const h = queryHydro(next, fleet.x, fleet.y);
+    const nowInShoals = h.waterType === 'shoal';
+    const nowInReef = h.waterType === 'reef';
+
+    if (nowInReef && !fleet.inReef && fleet.team === 'player') {
+      addEvent(
+        next,
+        `🚨 暗礁擱淺警報：${fleet.name} 闖入「${h.label}」（水深 <4m），中大型艦擱淺重創！請立刻下令駛向深水航道！`,
+        'warn'
+      );
+    } else if (nowInShoals && !fleet.inShoals && fleet.team === 'player') {
+      addEvent(
+        next,
+        `⚠️ 淺灘警報：${fleet.name} 進入「${h.label}」（水深 4–7m），大型艦（吃水 7m）減速並持續扣損！`,
+        'warn'
+      );
     }
     fleet.inShoals = nowInShoals;
+    fleet.inReef = nowInReef;
 
-    if (nowInShoals) {
+    if (nowInShoals || nowInReef) {
+      const mult = nowInReef ? CAMPAIGN_CONFIG.reefDamageMultiplier : 1.0;
       for (const sid of fleet.shipIds) {
         const s = next.ships[sid];
         if (!s) continue;
-        const rate = CAMPAIGN_CONFIG.shoalDamagePerHour[s.shipClass];
-        s.hullHp = Math.max(12, s.hullHp - s.maxHullHp * rate * deltaGameHours);
+        const rate = CAMPAIGN_CONFIG.shoalDamagePerHour[s.shipClass] * mult;
+        s.hullHp = Math.max(10, s.hullHp - s.maxHullHp * rate * deltaGameHours);
       }
     }
   }
 
+  // Decay capture progress slowly on un-besieged ports
+  for (const port of next.ports) {
+    if (!besiegedPortIds.has(port.id) && (port.captureProgress ?? 0) > 0) {
+      port.captureProgress = Math.max(0, (port.captureProgress ?? 0) - 12 * deltaGameDays);
+    }
+  }
+
+  // Encounter detection
   const encounterRadius = CAMPAIGN_CONFIG.mapWidth * CAMPAIGN_CONFIG.encounterRadiusRatio;
   const pFleets = next.fleets.filter((f) => f.team === 'player' && f.shipIds.length > 0);
   const eFleets = next.fleets.filter((f) => f.team === 'enemy' && f.shipIds.length > 0);
@@ -658,7 +856,9 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
       if (dist <= encounterRadius) {
         const midX = (pf.x + ef.x) * 0.5;
         const midY = (pf.y + ef.y) * 0.5;
-        const nearShoals = next.shoals.some((s) => Math.hypot(midX - s.x, midY - s.y) < s.radius + 45);
+        const nearShoals =
+          next.shoals.some((s) => Math.hypot(midX - s.x, midY - s.y) < s.radius + 45) ||
+          next.reefs.some((r) => Math.hypot(midX - r.x, midY - r.y) < r.radius + 45);
         const nearIsland = next.islands.some((i) => Math.hypot(midX - i.x, midY - i.y) < i.radius + 55);
         next.timeScale = 0;
         next.pendingEncounter = {
@@ -886,16 +1086,36 @@ export function loadCampaignFromStorage(): CampaignState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CampaignState;
     if (!parsed || typeof parsed.version !== 'number') return null;
-    // Migrate older saves missing P1 fields cleanly
+    // Migrate older saves seamlessly to v1.2
     if (!parsed.merchants) parsed.merchants = [];
     if (typeof parsed.merchantSpawnTimerMinutes !== 'number') parsed.merchantSpawnTimerMinutes = 240;
     if (!parsed.admiralId) parsed.admiralId = 'blackbeard';
-    if (!parsed.scenarioId) parsed.scenarioId = 'caribbean-pirates';
+    if (!parsed.scenarioId) parsed.scenarioId = 'spanish-armada-1588';
+    if (!parsed.landPolygons) parsed.landPolygons = [];
+    if (!parsed.channels) parsed.channels = [];
+    if (!parsed.mapLabels) parsed.mapLabels = [];
+    if (!parsed.reefs) parsed.reefs = [];
     if (parsed.ports) {
-      parsed.ports = parsed.ports.map((p) => ({ ...p, supply: p.supply ?? 75 }));
+      parsed.ports = parsed.ports.map((p) => ({
+        ...p,
+        supply: p.supply ?? 75,
+        garrison: p.garrison ?? 55,
+        fortFirepower: p.fortFirepower ?? (p.isFort ? 18 : 8),
+        captureProgress: p.captureProgress ?? 0,
+        berthCapacity: p.berthCapacity ?? (p.isFort ? 4 : 2),
+        stabilizeUntilMinutes: p.stabilizeUntilMinutes ?? 0,
+      }));
     }
-    if (parsed.stats && typeof parsed.stats.merchantsIntercepted !== 'number') {
-      parsed.stats.merchantsIntercepted = 0;
+    if (parsed.fleets) {
+      parsed.fleets = parsed.fleets.map((f) => ({
+        ...f,
+        inReef: f.inReef ?? false,
+        siegePortId: f.siegePortId ?? null,
+      }));
+    }
+    if (parsed.stats) {
+      if (typeof parsed.stats.merchantsIntercepted !== 'number') parsed.stats.merchantsIntercepted = 0;
+      if (typeof parsed.stats.portsCaptured !== 'number') parsed.stats.portsCaptured = 0;
     }
     return parsed;
   } catch {

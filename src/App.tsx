@@ -49,6 +49,7 @@ import {
   mergeFleets,
   orderFleetMove,
   orderFleetReturnToPort,
+  orderFleetSiegePort,
   retreatFromEncounter,
   saveCampaignToStorage,
   splitFleet,
@@ -340,6 +341,9 @@ export default function App() {
           }
           onOrderReturnPort={(fid, pid) =>
             setCampaign((prev) => (prev ? orderFleetReturnToPort(prev, fid, pid) : prev))
+          }
+          onOrderSiegePort={(fid, pid) =>
+            setCampaign((prev) => (prev ? orderFleetSiegePort(prev, fid, pid) : prev))
           }
           onSplitFleet={(fid) => setCampaign((prev) => (prev ? splitFleet(prev, fid) : prev))}
           onMergeFleets={(a, b) => setCampaign((prev) => (prev ? mergeFleets(prev, a, b) : prev))}
@@ -867,20 +871,21 @@ export default function App() {
               {/* LEFT COLUMN: Campaign Scenario, Admiral AI, Sea State, Difficulty */}
               <div className="setup-col">
                 <div className="option-group">
-                  <div className="option-label">戰役歷史情境（3 套內建＋編輯器）</div>
-                  <div className="option-grid">
+                  <div className="option-label">戰役歷史海圖（5 張精細海圖＋自訂編輯器）</div>
+                  <div className="option-grid-5">
                     {BUILTIN_SCENARIOS.map((sc, idx) => (
                       <button
                         key={sc.id}
                         type="button"
                         className={`nautical-btn ${selectedScenarioIdx === idx ? 'active' : ''}`}
+                        style={{ padding: '4px 5px', fontSize: 11 }}
                         onClick={() => {
                           setSelectedScenarioIdx(idx);
                           setSelectedAdmiral(sc.defaultAdmiral);
                           setSeaState(sc.defaultSeaState);
                         }}
                       >
-                        <span>{sc.name}</span>
+                        <span>{sc.shortName}</span>
                         <span className="sub-hint">{ADMIRAL_PROFILES[sc.defaultAdmiral].styleTag}</span>
                       </button>
                     ))}
