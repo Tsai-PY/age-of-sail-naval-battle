@@ -132,8 +132,9 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
     const isSelected = fleet.id === selectedFleet?.id;
     const hasFlag = fleetHasFlagship(campaign, fleet);
     const hpRatio = getFleetHpRatio(campaign, fleet);
-    const fill = isPlayer ? '#1d4ed8' : '#b91c1c';
-    const stroke = isSelected ? '#facc15' : '#0f172a';
+    const hullColor = isPlayer ? '#1e3a8a' : '#7f1d1d';
+    const sailColor = isPlayer ? '#f8fafc' : '#fde2e2';
+    const accent = isPlayer ? '#38bdf8' : '#ef4444';
 
     return (
       <g
@@ -149,50 +150,73 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
           <circle
             r={encounterRadius}
             fill="rgba(250, 204, 21, 0.08)"
-            stroke="rgba(250, 204, 21, 0.65)"
+            stroke="rgba(250, 204, 21, 0.75)"
             strokeWidth="1.6"
             strokeDasharray="6 5"
           />
         )}
 
+        {/* Selection halo */}
         <circle
-          r={isSelected ? 18 : 15}
-          fill={isPlayer ? 'rgba(37, 99, 235, 0.25)' : 'rgba(220, 38, 38, 0.22)'}
-          stroke={stroke}
-          strokeWidth={isSelected ? 2.8 : 1.5}
+          r={isSelected ? 21 : 17}
+          fill={isPlayer ? 'rgba(30, 64, 175, 0.22)' : 'rgba(185, 28, 28, 0.22)'}
+          stroke={isSelected ? '#facc15' : accent}
+          strokeWidth={isSelected ? 2.6 : 1.4}
         />
-        <polygon points="0,-12 10,7 0,3 -10,7" fill={fill} stroke="#fef3c7" strokeWidth="1.2" />
 
+        {/* Detailed Tall-Ship Cartographic Silhouette */}
+        <g transform="translate(0, 1)">
+          {/* Hull */}
+          <path d="M -11 4 L -8 9 L 8 9 L 11 4 Z" fill={hullColor} stroke="#0f172a" strokeWidth="1" />
+          {/* Main & Fore billowing sails */}
+          <path d="M -3 3 Q -9 -3 -3 -11 L 4 -11 Q 0 -3 4 3 Z" fill={sailColor} stroke="#1e293b" strokeWidth="0.9" />
+          <path d="M 4 3 Q 9 -2 5 -8 L 10 -8 Q 7 -2 9 3 Z" fill={sailColor} stroke="#1e293b" strokeWidth="0.8" />
+          {/* Masthead faction pennant */}
+          <path d="M 0 -11 L 0 -15 L 7 -13.5 L 0 -12 Z" fill={accent} />
+        </g>
+
+        {/* Ornate Engraved Flagship Crown */}
         {hasFlag && (
-          <text x="0" y="-17" textAnchor="middle" fontSize="14" fontWeight="900" fill="#facc15">
-            👑
-          </text>
+          <g transform="translate(0, -21)">
+            <path
+              d="M -9 4 L -10 -4 L -4 0 L 0 -6 L 4 0 L 10 -4 L 9 4 Z"
+              fill="#facc15"
+              stroke="#78350f"
+              strokeWidth="1.1"
+            />
+            <circle cx="0" cy="-6" r="1.4" fill="#fef08a" />
+            <circle cx="-10" cy="-4" r="1.2" fill="#fef08a" />
+            <circle cx="10" cy="-4" r="1.2" fill="#fef08a" />
+          </g>
         )}
 
-        <circle cx="13" cy="-10" r="8.5" fill="#0f172a" stroke="#f0c96e" strokeWidth="1.2" />
-        <text x="13" y="-6.5" textAnchor="middle" fontSize="10" fontWeight="800" fill="#fef3c7">
+        {/* Ship count badge */}
+        <circle cx="15" cy="-11" r="8.5" fill="#0f172a" stroke="#f0c96e" strokeWidth="1.3" />
+        <text x="15" y="-7.5" textAnchor="middle" fontSize="10" fontWeight="900" fill="#fef3c7">
           {fleet.shipIds.length}
         </text>
 
-        <rect x="-15" y="13" width="30" height="4" rx="2" fill="rgba(15,23,42,0.65)" />
+        {/* Mini HP bar */}
+        <rect x="-16" y="13" width="32" height="4" rx="2" fill="rgba(15,23,42,0.75)" />
         <rect
-          x="-15"
+          x="-16"
           y="13"
-          width={Math.max(2, 30 * hpRatio)}
+          width={Math.max(2, 32 * hpRatio)}
           height="4"
           rx="2"
           fill={hpRatio < 0.35 ? '#ef4444' : isPlayer ? '#38bdf8' : '#f87171'}
         />
 
+        {/* Fleet name ribbon */}
         <rect
-          x="-46"
+          x="-48"
           y="19"
-          width="92"
+          width="96"
           height="14"
           rx="4"
-          fill="rgba(255, 251, 235, 0.86)"
+          fill="rgba(255, 251, 235, 0.92)"
           stroke={isPlayer ? '#1d4ed8' : '#b91c1c'}
-          strokeWidth="0.8"
+          strokeWidth="0.9"
         />
         <text
           x="0"
@@ -204,6 +228,64 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
         >
           {fleet.name.length > 10 ? `${fleet.name.slice(0, 10)}…` : fleet.name}
         </text>
+      </g>
+    );
+  };
+
+  /**
+   * Computes interior mountain peaks & river curves deterministically from each landPolygon
+   * so every historical coastline has authentic engraved cartographic relief!
+   */
+  const renderLandRelief = (poly: { id: string; points: [number, number][] }) => {
+    if (poly.points.length < 3) return null;
+    let cx = 0;
+    let cy = 0;
+    let minX = 9999;
+    let maxX = -9999;
+    let minY = 9999;
+    let maxY = -9999;
+    for (const [x, y] of poly.points) {
+      cx += x;
+      cy += y;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    cx /= poly.points.length;
+    cy /= poly.points.length;
+    const w = maxX - minX;
+    const h = maxY - minY;
+    if (w < 85 || h < 55) return null;
+
+    // Generate 3-5 classic shaded mountain peaks inside the polygon centroid region
+    const peaks: [number, number, number][] = [
+      [cx - w * 0.14, cy - h * 0.06, 1.0],
+      [cx - w * 0.06, cy + h * 0.04, 0.82],
+      [cx + w * 0.12, cy - h * 0.04, 0.95],
+      [cx + w * 0.19, cy + h * 0.06, 0.78],
+    ];
+    return (
+      <g key={`relief-${poly.id}`} clipPath={`url(#clip-${poly.id})`} style={{ pointerEvents: 'none' }}>
+        {/* Subtle winding river */}
+        <path
+          d={`M ${cx - w * 0.1} ${cy - h * 0.08} Q ${cx} ${cy + h * 0.12} ${cx + w * 0.08} ${cy + h * 0.35}`}
+          fill="none"
+          stroke="rgba(56, 128, 176, 0.55)"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        {/* Engraved two-tone cartographic mountain peaks */}
+        {peaks.map(([px, py, sc], idx) => (
+          <g key={idx} transform={`translate(${px}, ${py}) scale(${sc})`}>
+            {/* Lit left slope */}
+            <polygon points="0,-13 -12,6 0,6" fill="#d9e2b6" stroke="#2c3a22" strokeWidth="1" />
+            {/* Shaded right slope */}
+            <polygon points="0,-13 12,6 0,6" fill="#5e7a47" stroke="#2c3a22" strokeWidth="1" />
+            {/* Snow/sun ridge highlight */}
+            <polygon points="0,-13 -4,-6 0,-7 3,-6" fill="#f8fafc" opacity="0.82" />
+          </g>
+        ))}
       </g>
     );
   };
@@ -303,27 +385,83 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
           >
             <defs>
               <linearGradient id="seaChartBg" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#6ea8c9" />
-                <stop offset="50%" stopColor="#5894b8" />
-                <stop offset="100%" stopColor="#457fa3" />
+                <stop offset="0%" stopColor="#4f86b8" />
+                <stop offset="50%" stopColor="#3c73a6" />
+                <stop offset="100%" stopColor="#2c5f91" />
               </linearGradient>
               <linearGradient id="landFill" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#e5d4aa" />
-                <stop offset="100%" stopColor="#cbb27c" />
+                <stop offset="0%" stopColor="#7fa162" />
+                <stop offset="55%" stopColor="#65884d" />
+                <stop offset="100%" stopColor="#4f703b" />
               </linearGradient>
+              <pattern id="oceanWaveStipple" width="44" height="24" patternUnits="userSpaceOnUse">
+                <path
+                  d="M 4 10 Q 9 7 14 10 T 24 10"
+                  fill="none"
+                  stroke="rgba(224, 242, 254, 0.22)"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 24 20 Q 29 17 34 20 T 44 20"
+                  fill="none"
+                  stroke="rgba(186, 230, 253, 0.18)"
+                  strokeWidth="1.1"
+                  strokeLinecap="round"
+                />
+                <circle cx="35" cy="7" r="0.9" fill="rgba(255,255,255,0.22)" />
+                <circle cx="11" cy="19" r="0.9" fill="rgba(255,255,255,0.18)" />
+              </pattern>
               <pattern
-                id="shoalHatch"
+                id="shoalStipple"
                 width="10"
                 height="10"
                 patternUnits="userSpaceOnUse"
-                patternTransform="rotate(35)"
               >
-                <line x1="0" y1="0" x2="0" y2="10" stroke="rgba(255,255,255,0.28)" strokeWidth="2" />
+                <circle cx="2.5" cy="2.5" r="1.15" fill="rgba(255,255,255,0.52)" />
+                <circle cx="7.5" cy="7.5" r="1.0" fill="rgba(14, 116, 144, 0.35)" />
               </pattern>
+              {campaign.landPolygons.map((poly) => (
+                <clipPath key={`clip-${poly.id}`} id={`clip-${poly.id}`}>
+                  <polygon points={poly.points.map((pt) => pt.join(',')).join(' ')} />
+                </clipPath>
+              ))}
             </defs>
 
-            {/* Ocean chart background (Fig 9 style) */}
+            {/* Ocean chart background + classic engraved wave stippling */}
             <rect width={CAMPAIGN_CONFIG.mapWidth} height={CAMPAIGN_CONFIG.mapHeight} fill="url(#seaChartBg)" />
+            <rect width={CAMPAIGN_CONFIG.mapWidth} height={CAMPAIGN_CONFIG.mapHeight} fill="url(#oceanWaveStipple)" />
+
+            {/* Antique Nautical Rhumb Lines radiating from chart center */}
+            <g opacity="0.12" stroke="#fef3c7" strokeWidth="1">
+              {[0, 30, 60, 90, 120, 150].map((deg) => (
+                <line
+                  key={`rhumb-${deg}`}
+                  x1={500 - Math.cos((deg * Math.PI) / 180) * 650}
+                  y1={320 - Math.sin((deg * Math.PI) / 180) * 650}
+                  x2={500 + Math.cos((deg * Math.PI) / 180) * 650}
+                  y2={320 + Math.sin((deg * Math.PI) / 180) * 650}
+                />
+              ))}
+            </g>
+
+            {/* Decorative Antique Cartographic Sea Serpent Ornament in corner open water */}
+            <g transform="translate(88, 578) scale(0.85)" opacity="0.58" style={{ pointerEvents: 'none' }}>
+              <path
+                d="M 0 12 Q 12 -4 24 10 T 48 8 T 70 12 Q 78 6 84 12"
+                fill="none"
+                stroke="#c4b5fd"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 4 8 L 8 2 L 12 8 M 28 7 L 32 1 L 36 7 M 52 8 L 56 2 L 60 8"
+                fill="none"
+                stroke="#fde047"
+                strokeWidth="1.6"
+              />
+              <circle cx="2" cy="10" r="2.2" fill="#f43f5e" />
+            </g>
 
             {/* Subtle nautical lat/lon grid */}
             {[128, 256, 384, 512].map((y) => (
@@ -359,12 +497,12 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
                       cx={sh.x}
                       cy={sh.y}
                       r={sh.radius}
-                      fill="rgba(186, 230, 253, 0.45)"
+                      fill="rgba(186, 230, 253, 0.42)"
                       stroke="rgba(224, 242, 254, 0.78)"
                       strokeWidth="1.5"
                       strokeDasharray="5 4"
                     />
-                    <circle cx={sh.x} cy={sh.y} r={sh.radius} fill="url(#shoalHatch)" />
+                    <circle cx={sh.x} cy={sh.y} r={sh.radius} fill="url(#shoalStipple)" />
                     <text
                       x={sh.x}
                       y={sh.y + 4}
@@ -424,17 +562,39 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
               </g>
             )}
 
-            {/* Coastline Landmass Polygons (v1.2 Fig 4-8) */}
-            {campaign.landPolygons.map((poly) => (
-              <polygon
-                key={poly.id}
-                points={poly.points.map((pt) => pt.join(',')).join(' ')}
-                fill="url(#landFill)"
-                stroke="#6b542c"
-                strokeWidth="2.5"
-                strokeLinejoin="round"
-              />
-            ))}
+            {/* Coastline Landmass Polygons with layered coastal surf, sand rim, mountains & rivers! */}
+            {campaign.landPolygons.map((poly) => {
+              const pts = poly.points.map((pt) => pt.join(',')).join(' ');
+              return (
+                <g key={poly.id}>
+                  {/* Outer shallow coastal surf halo */}
+                  <polygon
+                    points={pts}
+                    fill="none"
+                    stroke="rgba(186, 230, 253, 0.42)"
+                    strokeWidth="11"
+                    strokeLinejoin="round"
+                  />
+                  {/* Sandy coastal beach rim */}
+                  <polygon
+                    points={pts}
+                    fill="none"
+                    stroke="#d9c38e"
+                    strokeWidth="5"
+                    strokeLinejoin="round"
+                  />
+                  {/* Lush antique-atlas highland terrain */}
+                  <polygon
+                    points={pts}
+                    fill="url(#landFill)"
+                    stroke="#24301b"
+                    strokeWidth="2.2"
+                    strokeLinejoin="round"
+                  />
+                  {renderLandRelief(poly)}
+                </g>
+              );
+            })}
 
             {/* Circular Islands (if any in scenario/editor) */}
             {campaign.islands.map((isl) => (
@@ -460,24 +620,28 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
               </g>
             ))}
 
-            {/* Geographic Place Labels */}
+            {/* Geographic Place Labels (Classic Engraved Serif Cartographic Style) */}
             {campaign.mapLabels.map((lb) => (
               <text
                 key={lb.id}
                 x={lb.x}
                 y={lb.y}
                 textAnchor="middle"
-                fontSize={lb.kind === 'land' ? '15' : '11.5'}
-                fontWeight="800"
-                fill={lb.kind === 'land' ? '#4a3719' : 'rgba(240, 249, 255, 0.85)'}
-                letterSpacing="0.06em"
+                fontSize={lb.kind === 'land' ? '16' : '11.5'}
+                fontWeight="900"
+                fontFamily="Georgia, 'Noto Serif TC', serif"
+                fill={lb.kind === 'land' ? '#fef9e7' : 'rgba(224, 242, 254, 0.92)'}
+                stroke={lb.kind === 'land' ? '#24301b' : 'rgba(15, 23, 42, 0.5)'}
+                strokeWidth={lb.kind === 'land' ? '3.2' : '2'}
+                paintOrder="stroke"
+                letterSpacing="0.08em"
                 style={{ pointerEvents: 'none' }}
               >
                 {lb.text}
               </text>
             ))}
 
-            {/* Ports & Fortified Ports ('港' vs '堡', clickable to Repair or Siege!) */}
+            {/* Architectural Coastal Town Ports ('港') & Walled Stone Fortresses ('堡') */}
             {campaign.ports.map((port) => {
               const color =
                 port.team === 'player'
@@ -507,22 +671,34 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
                   }}
                 >
                   {port.isFort ? (
-                    <rect
-                      x="-14"
-                      y="-14"
-                      width="28"
-                      height="28"
-                      rx="4"
-                      fill="#fef3c7"
-                      stroke={color}
-                      strokeWidth="3"
-                    />
+                    /* Walled Stone Bastion Fortress with 4 corner towers (inspired by classic map forts) */
+                    <g>
+                      <rect x="-17" y="-14" width="34" height="28" rx="3" fill="#e2d5b8" stroke="#1e293b" strokeWidth="2" />
+                      {/* 4 Corner Bastion Turrets */}
+                      <rect x="-20" y="-17" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                      <rect x="12" y="-17" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                      <rect x="-20" y="9" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                      <rect x="12" y="9" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                      {/* Inner Keep & Faction Flag */}
+                      <rect x="-10" y="-8" width="20" height="16" fill={color} opacity="0.22" stroke={color} strokeWidth="1.6" />
+                      <text x="0" y="4.5" textAnchor="middle" fontSize="11.5" fontWeight="900" fill={color}>
+                        堡
+                      </text>
+                    </g>
                   ) : (
-                    <circle r="13.5" fill="#fef3c7" stroke={color} strokeWidth="3" />
+                    /* Miniature Coastal Harbor Town Blocks (inspired by classic map town clusters) */
+                    <g>
+                      <rect x="-16" y="-12" width="32" height="24" rx="5" fill="#f5e6c4" stroke={color} strokeWidth="2.4" />
+                      <rect x="-11" y="-8" width="7" height="6" fill="#c2410c" stroke="#1e293b" strokeWidth="0.8" />
+                      <rect x="4" y="-8" width="7" height="6" fill="#b45309" stroke="#1e293b" strokeWidth="0.8" />
+                      <rect x="-11" y="2" width="6" height="6" fill="#64748b" stroke="#1e293b" strokeWidth="0.8" />
+                      <rect x="5" y="2" width="6" height="6" fill="#c2410c" stroke="#1e293b" strokeWidth="0.8" />
+                      <circle r="7.5" fill="#fef3c7" stroke={color} strokeWidth="1.4" />
+                      <text x="0" y="3.8" textAnchor="middle" fontSize="10" fontWeight="900" fill={color}>
+                        港
+                      </text>
+                    </g>
                   )}
-                  <text x="0" y="4.5" textAnchor="middle" fontSize="12" fontWeight="900" fill={color}>
-                    {port.isFort ? '堡' : '港'}
-                  </text>
 
                   {hasRepairing && (
                     <text x="16" y="-8" fontSize="11">
