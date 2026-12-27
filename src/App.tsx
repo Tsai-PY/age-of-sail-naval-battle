@@ -35,21 +35,28 @@ import {
   SHIP_CLASS_SPECS,
   SeaStateId,
   ShipClassId,
+  WingmanOrder,
 } from './game/types';
 import { CampaignState } from './campaign/types';
+import { ADMIRAL_LIST, ADMIRAL_PROFILES, AdmiralId } from './campaign/admirals';
+import { BUILTIN_SCENARIOS, CampaignScenario } from './campaign/scenarios';
 import {
   applyBattleResult,
   buildBattleContext,
   createInitialCampaign,
   hasSavedCampaign,
   loadCampaignFromStorage,
+  mergeFleets,
   orderFleetMove,
   orderFleetReturnToPort,
   retreatFromEncounter,
   saveCampaignToStorage,
+  splitFleet,
   stepCampaign,
 } from './campaign/simulation';
 import { StrategicMapView } from './components/StrategicMapView';
+import { BoardingDeckModal } from './components/BoardingDeckModal';
+import { ScenarioEditorModal } from './components/ScenarioEditorModal';
 
 function NauticalCompassRose({
   headingDeg,
@@ -153,6 +160,12 @@ const DIFFICULTY_OPTIONS: { id: Difficulty; label: string; desc: string }[] = [
 
 const SHIP_CLASS_LIST: ShipClassId[] = ['small', 'medium', 'large'];
 const FLEET_MODE_LIST: FleetModeId[] = ['1v1', '2v2', '2v1', '1v2'];
+const WINGMAN_ORDER_OPTIONS: { id: WingmanOrder; label: string }[] = [
+  { id: 'engage', label: '自由交戰' },
+  { id: 'follow', label: '跟隨旗艦' },
+  { id: 'hold_fire', label: '停火省彈' },
+  { id: 'board_target', label: '全速登船' },
+];
 
 export default function App() {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +179,9 @@ export default function App() {
   const [fleetMode, setFleetMode] = useState<FleetModeId>('1v1');
   const [playerClass, setPlayerClass] = useState<ShipClassId>('medium');
   const [enemyClass, setEnemyClass] = useState<ShipClassId>('medium');
+  const [selectedScenarioIdx, setSelectedScenarioIdx] = useState(0);
+  const [selectedAdmiral, setSelectedAdmiral] = useState<AdmiralId>('blackbeard');
+  const [showEditor, setShowEditor] = useState(false);
   const [muted, setMuted] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -214,9 +230,17 @@ export default function App() {
     engineRef.current?.startBattle(seaState, difficulty, fleetMode, playerClass, enemyClass);
   };
 
-  const handleStartCampaign = () => {
+  const handleStartCampaign = (customScenario?: CampaignScenario) => {
     setShowSettings(false);
-    const fresh = createInitialCampaign(difficulty, seaState, true);
+    setShowEditor(false);
+    const scen = customScenario ?? BUILTIN_SCENARIOS[selectedScenarioIdx] ?? BUILTIN_SCENARIOS[0];
+    const fresh = createInitialCampaign(
+      difficulty,
+      customScenario ? customScenario.defaultSeaState : seaState,
+      true,
+      scen,
+      customScenario ? customScenario.defaultAdmiral : selectedAdmiral
+    );
     setCampaign(fresh);
     setAppMode('campaign_map');
   };
@@ -317,6 +341,8 @@ export default function App() {
           onOrderReturnPort={(fid, pid) =>
             setCampaign((prev) => (prev ? orderFleetReturnToPort(prev, fid, pid) : prev))
           }
+          onSplitFleet={(fid) => setCampaign((prev) => (prev ? splitFleet(prev, fid) : prev))}
+          onMergeFleets={(a, b) => setCampaign((prev) => (prev ? mergeFleets(prev, a, b) : prev))}
           onSetTimeScale={(scale) =>
             setCampaign((prev) => (prev ? { ...prev, timeScale: scale } : prev))
           }
@@ -594,60 +620,29 @@ export default function App() {
               </div>
             )}
 
-            {/* Live Boarding Melee Clash Panel */}
-            {hud.boarding && hud.boarding.status === 'fighting' && (
-              <div className="glass-panel boarding-clash-panel" style={{ marginTop: 6 }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 13,
-                    fontWeight: 800,
-                    color: '#fde047',
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Swords size={16} /> 甲板白刃戰進行中！
-                  </span>
-                  <span>我方預估勝率 {hud.boarding.winChancePct}%</span>
-                </div>
-                <div className="boarding-vs-grid">
-                  <div className="boarding-side">
-                    <strong style={{ color: '#7dd3fc' }}>{hud.boarding.attackerName}</strong>
-                    <span>
-                      {hud.boarding.attackerClassLabel} · 船體 {hud.boarding.attackerHullPct}%
-                    </span>
-                    <span>
-                      船員 {hud.boarding.attackerCrew}/{hud.boarding.attackerMaxCrew}
-                    </span>
-                  </div>
-                  <div style={{ fontWeight: 900, color: '#f0c96e', fontSize: 15 }}>VS</div>
-                  <div className="boarding-side boarding-side-right">
-                    <strong style={{ color: '#fca5a5' }}>{hud.boarding.defenderName}</strong>
-                    <span>
-                      {hud.boarding.defenderClassLabel} · 船體 {hud.boarding.defenderHullPct}%
-                    </span>
-                    <span>
-                      船員 {hud.boarding.defenderCrew}/{hud.boarding.defenderMaxCrew}
-                    </span>
-                  </div>
-                </div>
-                <div className="bar-track" style={{ height: 9 }}>
-                  <div
-                    className="bar-fill bar-sail"
-                    style={{ width: `${Math.round(hud.boarding.progress * 100)}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            {/* Live Boarding Melee handled by interactive BoardingDeckModal (P1-5) */}
           </div>
 
           {/* BOTTOM CONTROLS (Desktop + iPhone/iPad Touch) */}
           {hud.phase === 'playing' && (
             <div className="hud-bottom">
-              {/* Left: Helm & Sails */}
+              {/* Left: Helm, Sails & P1-1 Wingman Formation Orders */}
               <div className="glass-panel helm-panel">
+                {hud.playerShips.length > 1 && (
+                  <div className="control-row">
+                    {WINGMAN_ORDER_OPTIONS.map((ord) => (
+                      <button
+                        key={ord.id}
+                        type="button"
+                        className={`nautical-btn ${hud.wingmanOrder === ord.id ? 'active' : ''}`}
+                        style={{ minHeight: 34, padding: '3px 7px', fontSize: 11 }}
+                        onClick={() => engineRef.current?.setWingmanOrder(ord.id)}
+                      >
+                        <span>{ord.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="control-row">
                   {SAIL_STEPS.map((step) => (
                     <button
@@ -782,6 +777,24 @@ export default function App() {
         </div>
       )}
 
+      {/* P1-5 INTERACTIVE BOARDING DECK BATTLE MODAL */}
+      {hud?.boarding && hud.boarding.status === 'fighting' && (
+        <BoardingDeckModal
+          boarding={hud.boarding}
+          onComplete={(won, remA, remD) =>
+            engineRef.current?.finishDeckBattle(won, remA, remD)
+          }
+        />
+      )}
+
+      {/* P1-6 SCENARIO EDITOR MODAL */}
+      {showEditor && (
+        <ScenarioEditorModal
+          onPlayScenario={(sc) => handleStartCampaign(sc)}
+          onClose={() => setShowEditor(false)}
+        />
+      )}
+
       {/* BOARDING VICTORY CHOICE MODAL (CAPTURE OR SCUTTLE) */}
       {hud?.boarding && hud.boarding.status === 'victory_choice' && (
         <div className="modal-backdrop">
@@ -847,6 +860,49 @@ export default function App() {
                   ? `我方戰艦在激烈砲火中沉沒（命中率 ${accuracy}%）。調整艦種配置或航向再戰一場！`
                   : '17 世紀加勒比海方塊戰艦對決：自由編組 1v1 / 2v2 / 2v1 / 1v2 艦隊，選擇大中小三級戰艦，駕馭風向與洋流決一勝負！'}
             </p>
+
+            {/* P1-6 Historical Campaign Scenarios */}
+            <div className="option-group">
+              <div className="option-label">戰役歷史情境（3 套內建＋自訂編輯器）</div>
+              <div className="option-grid">
+                {BUILTIN_SCENARIOS.map((sc, idx) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    className={`nautical-btn ${selectedScenarioIdx === idx ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedScenarioIdx(idx);
+                      setSelectedAdmiral(sc.defaultAdmiral);
+                      setSeaState(sc.defaultSeaState);
+                    }}
+                  >
+                    <span>{sc.name}</span>
+                    <span className="sub-hint">{ADMIRAL_PROFILES[sc.defaultAdmiral].styleTag}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* P1-2 Six Admiral AI Personalities */}
+            <div className="option-group">
+              <div className="option-label">敵方統帥名將 AI 性格</div>
+              <div className="option-grid">
+                {ADMIRAL_LIST.map((aid) => {
+                  const adm = ADMIRAL_PROFILES[aid];
+                  return (
+                    <button
+                      key={aid}
+                      type="button"
+                      className={`nautical-btn ${selectedAdmiral === aid ? 'active' : ''}`}
+                      onClick={() => setSelectedAdmiral(aid)}
+                    >
+                      <span>{adm.name.split('・')[0]}</span>
+                      <span className="sub-hint">{adm.styleTag}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Fleet Matchup Mode */}
             <div className="option-group">
@@ -990,10 +1046,10 @@ export default function App() {
                   type="button"
                   className="primary-cta"
                   style={{ marginTop: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                  onClick={handleStartCampaign}
+                  onClick={() => handleStartCampaign()}
                 >
                   <MapIcon size={20} />
-                  展開戰役模式（戰略海圖＋3D海戰）
+                  展開戰役模式（{BUILTIN_SCENARIOS[selectedScenarioIdx]?.name}）
                 </button>
                 <div className="control-row">
                   <button
@@ -1002,17 +1058,25 @@ export default function App() {
                     style={{ flex: 1, minHeight: 48 }}
                     onClick={handleStart}
                   >
-                    <span>{hud?.phase === 'menu' ? '快速遭遇戰（單場決鬥）' : '再戰一局（快速戰鬥）'}</span>
+                    <span>{hud?.phase === 'menu' ? '快速遭遇戰（單場）' : '再戰一局（快速）'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nautical-btn"
+                    style={{ minHeight: 48, padding: '0 12px' }}
+                    onClick={() => setShowEditor(true)}
+                  >
+                    <span>🗺️ 編輯器</span>
                   </button>
                   {hasSave && (
                     <button
                       type="button"
                       className="nautical-btn"
-                      style={{ minHeight: 48, padding: '0 14px' }}
+                      style={{ minHeight: 48, padding: '0 12px' }}
                       onClick={handleLoadCampaign}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <FolderOpen size={16} /> 繼續戰役存檔
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <FolderOpen size={15} /> 讀檔
                       </span>
                     </button>
                   )}

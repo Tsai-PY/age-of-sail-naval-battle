@@ -14,13 +14,15 @@ import {
   SHIP_CLASS_SPECS,
   SeaStateId,
   ShipClassId,
+  WingmanOrder,
 } from './types';
 import { BattleContext, BattleResult, CAMPAIGN_CONFIG } from '../campaign/types';
+import { ADMIRAL_PROFILES } from '../campaign/admirals';
 import { OceanSystem } from './ocean';
 import { SkySystem } from './sky';
 import { computeHullBuoyancy, evaluatePointOfSail, normalizeAngle, normalizeDeg } from './physics';
 import { BROADSIDE_ARC_HALF_DEG, ShipColors, VoxelShip } from './voxelShip';
-import { EnemyCaptainAI } from './ai';
+import { EnemyCaptainAI, ShoalHazard } from './ai';
 import { NavalAudio } from './audio';
 
 interface Projectile {
@@ -154,7 +156,11 @@ export class NavalBattleEngine {
   private playerHits = 0;
   private capturedCount = 0;
   private tacticalTimeScale: 0 | 1 | 2 = 1;
+  private wingmanOrder: WingmanOrder = 'engage';
   private activeBattleContext: BattleContext | null = null;
+  private tacticalShoals: ShoalHazard[] = [];
+  private shoalMeshes: THREE.Mesh[] = [];
+  private shipInShoals = new Set<string>();
   private activeBoarding: ActiveBoarding | null = null;
   private grapplingLines: THREE.LineSegments | null = null;
   private events: CombatEvent[] = [];
@@ -379,7 +385,9 @@ export class NavalBattleEngine {
 
     this.phase = 'playing';
     this.activeBattleContext = null;
+    this.clearTacticalShoals();
     this.tacticalTimeScale = 1;
+    this.wingmanOrder = 'engage';
     this.elapsedSeconds = 0;
     this.playerShotsFired = 0;
     this.playerHits = 0;
@@ -400,6 +408,53 @@ export class NavalBattleEngine {
     this.emitHud();
   }
 
+  public setWingmanOrder(order: WingmanOrder) {
+    this.wingmanOrder = order;
+    const labels: Record<WingmanOrder, string> = {
+      engage: '自由交戰',
+      follow: '跟隨旗艦編隊',
+      hold_fire: '停火省彈',
+      board_target: '全速接舷登船',
+    };
+    this.pushEvent(`僚艦命令更新：${labels[order]}`, 'info');
+    this.emitHud();
+  }
+
+  private clearTacticalShoals() {
+    for (const m of this.shoalMeshes) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+    this.shoalMeshes = [];
+    this.tacticalShoals = [];
+    this.shipInShoals.clear();
+  }
+
+  private spawnTacticalShoals() {
+    this.clearTacticalShoals();
+    const spots: ShoalHazard[] = [
+      { x: 0, z: -72, radius: 34 },
+      { x: -18, z: 78, radius: 30 },
+    ];
+    for (const sp of spots) {
+      this.tacticalShoals.push(sp);
+      const geo = new THREE.CircleGeometry(sp.radius, 28);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x38d9c0,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(sp.x, 0.35, sp.z);
+      this.scene.add(mesh);
+      this.shoalMeshes.push(mesh);
+    }
+  }
+
   /**
    * Chapter 7 — Start a 3D Tactical Battle from a Strategic Layer BattleContext
    */
@@ -415,6 +470,10 @@ export class NavalBattleEngine {
     this.applySeaPresetVisuals();
 
     this.clearDynamicEntities();
+    this.clearTacticalShoals();
+    if (ctx.terrain.nearShoals) {
+      this.spawnTacticalShoals();
+    }
     for (const s of this.allShips) this.scene.remove(s.root);
     this.playerShips = [];
     this.enemyShips = [];
@@ -469,6 +528,7 @@ export class NavalBattleEngine {
 
     this.phase = 'playing';
     this.tacticalTimeScale = 1;
+    this.wingmanOrder = 'engage';
     this.elapsedSeconds = 0;
     this.playerShotsFired = 0;
     this.playerHits = 0;
@@ -692,6 +752,31 @@ export class NavalBattleEngine {
     this.emitHud();
   }
 
+  /**
+   * P1-5: Called by the Interactive Boarding Deck Battle component when melee concludes
+   */
+  public finishDeckBattle(playerWon: boolean, remainingAttackerCrew: number, remainingDefenderCrew: number) {
+    const b = this.activeBoarding;
+    if (!b || b.status !== 'fighting') return;
+
+    const { attacker, defender } = b;
+    attacker.crew = Math.max(8, Math.round(remainingAttackerCrew));
+    defender.crew = Math.max(0, Math.round(remainingDefenderCrew));
+
+    if (playerWon) {
+      defender.crew = 0;
+      b.status = 'victory_choice';
+      this.pushEvent(`甲板白刃戰大捷！${defender.name} 投降，請選擇佔領或炸沉！`, 'hit');
+      this.emitHud();
+    } else {
+      attacker.hullHp = Math.max(15, attacker.hullHp - attacker.maxHullHp * 0.14);
+      this.pushShipsApart(attacker, defender, 26);
+      this.clearBoarding();
+      this.pushEvent(`甲板戰失利！我方突擊隊被 ${defender.name} 擊退！`, 'danger');
+      this.emitHud();
+    }
+  }
+
   public resolveBoardingChoice(choice: 'capture' | 'scuttle') {
     const b = this.activeBoarding;
     if (!b || b.status !== 'victory_choice') return;
@@ -846,33 +931,9 @@ export class NavalBattleEngine {
 
     if (b.status === 'victory_choice') return;
 
-    // Active melee fighting phase
-    b.elapsed += dt;
-    const progress = Math.min(1, b.elapsed / b.duration);
-
-    // Animate deck crew casualties dynamically during the fight
-    if (b.willPlayerWin) {
-      const atkLossRatio = THREE.MathUtils.clamp((1 - b.winChance) * 0.52, 0.1, 0.45);
-      attacker.crew = Math.max(
-        Math.round(b.startAttackerCrew * (1 - atkLossRatio)),
-        Math.round(b.startAttackerCrew * (1 - atkLossRatio * progress))
-      );
-      defender.crew = Math.max(0, Math.round(b.startDefenderCrew * (1 - progress)));
-    } else {
-      const defLossRatio = THREE.MathUtils.clamp(b.winChance * 0.55, 0.15, 0.48);
-      defender.crew = Math.max(
-        Math.round(b.startDefenderCrew * (1 - defLossRatio)),
-        Math.round(b.startDefenderCrew * (1 - defLossRatio * progress))
-      );
-      attacker.crew = Math.max(
-        Math.round(attacker.maxCrew * 0.25),
-        Math.round(b.startAttackerCrew * (1 - 0.45 * progress))
-      );
-    }
-
-    // Spawn deck musket flashes, blade sparks & smoke between ships
+    // Spawn deck musket flashes, blade sparks & smoke while interactive Deck Battle runs!
     b.fxTimer += dt;
-    if (b.fxTimer >= 0.28) {
+    if (b.fxTimer >= 0.34) {
       b.fxTimer = 0;
       const midPos = new THREE.Vector3(
         (attacker.x + defender.x) * 0.5 + (Math.random() - 0.5) * 4,
@@ -881,23 +942,6 @@ export class NavalBattleEngine {
       );
       this.spawnBoardingClashFx(midPos);
       this.audio.playBoardingClash();
-    }
-
-    // Finish melee fight
-    if (b.elapsed >= b.duration) {
-      if (b.willPlayerWin) {
-        defender.crew = 0;
-        b.status = 'victory_choice';
-        this.pushEvent(`登船白刃戰大捷！${defender.name} 投降，請選擇處置方式！`, 'hit');
-        this.emitHud();
-      } else {
-        // Boarding repelled!
-        attacker.hullHp = Math.max(15, attacker.hullHp - attacker.maxHullHp * 0.15);
-        this.pushShipsApart(attacker, defender, 26);
-        this.clearBoarding();
-        this.pushEvent(`登船作戰受挫！我方突擊隊被 ${defender.name} 擊退！`, 'danger');
-        this.emitHud();
-      }
     }
   }
 
@@ -1692,6 +1736,25 @@ export class NavalBattleEngine {
     ship.smoothPitch += (pose.pitch - ship.smoothPitch) * lerp;
     ship.smoothRoll += (pose.roll - ship.smoothRoll) * lerp;
 
+    // P1-3: Tactical 3D Shallow Water Hazard Damage (1x Small / 2x Medium / 3x Large)
+    if (!ship.sinking && this.tacticalShoals.length > 0) {
+      const inShoal = this.tacticalShoals.some(
+        (sh) => Math.hypot(ship.x - sh.x, ship.z - sh.z) < sh.radius
+      );
+      if (inShoal) {
+        if (!this.shipInShoals.has(ship.uid)) {
+          this.shipInShoals.add(ship.uid);
+          if (ship.team === 'player') {
+            this.pushEvent(`⚠️ ${ship.name} 駛入淺灘暗礁！大型艦船體正加速受損！`, 'danger');
+          }
+        }
+        const mult = ship.shipClass === 'large' ? 3 : ship.shipClass === 'medium' ? 2 : 1;
+        ship.hullHp = Math.max(0, ship.hullHp - 1.6 * mult * dt);
+      } else if (this.shipInShoals.has(ship.uid)) {
+        this.shipInShoals.delete(ship.uid);
+      }
+    }
+
     // Broadside arc check against ANY living opposing ship
     const opps = this.getOpponents(ship);
     ship.starboardInRange = opps.some((opp) => this.isTargetInSideArc(ship, opp, 'starboard'));
@@ -1908,12 +1971,27 @@ export class NavalBattleEngine {
       return;
     }
     const ctrl = this.aiControllers.get(ship.uid);
-    const target = this.findNearestOpponent(ship);
+    const admiral =
+      ship.team === 'enemy' && this.activeBattleContext
+        ? ADMIRAL_PROFILES[this.activeBattleContext.admiralId]
+        : undefined;
+
+    // P1-2: Admiral flagshipFocus prioritizes opposing flagship!
+    const opps = this.getOpponents(ship);
+    let target = this.findNearestOpponent(ship);
+    if (admiral && admiral.flagshipFocus > 0.75) {
+      const flag = opps.find((o) => o.isFlagship);
+      if (flag) target = flag;
+    }
     if (!ctrl || !target) return;
 
-    // Allied wingman fights at veteran competence so it's a helpful teammate!
     const aiDiff: Difficulty = ship.team === 'player' ? 'veteran' : this.difficulty;
-    const cmd = ctrl.decide(ship, target, this.windDirRad, aiDiff, dt);
+    const cmd = ctrl.decide(ship, target, this.windDirRad, aiDiff, dt, {
+      admiral,
+      wingmanOrder: ship.team === 'player' ? this.wingmanOrder : undefined,
+      leader: ship.team === 'player' ? this.activePlayer : undefined,
+      shoals: this.tacticalShoals,
+    });
     ship.rudder += (cmd.rudder - ship.rudder) * Math.min(1, dt * 3.0);
     ship.sailLevel += (cmd.sailLevel - ship.sailLevel) * Math.min(1, dt * 2.5);
     if (cmd.fireSide) {
@@ -2047,6 +2125,7 @@ export class NavalBattleEngine {
       boarding: boardingState,
       capturedCount: this.capturedCount,
       tacticalTimeScale: this.tacticalTimeScale,
+      wingmanOrder: this.wingmanOrder,
       isCampaignBattle: this.activeBattleContext !== null,
       retreatAllowed: this.activeBattleContext?.retreatAllowed ?? false,
       minimapShips: this.allShips.map((s) => ({

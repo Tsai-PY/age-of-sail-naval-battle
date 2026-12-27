@@ -1,4 +1,5 @@
 import { Difficulty, SeaStateId, ShipClassId } from '../game/types';
+import { AdmiralId } from './admirals';
 
 /**
  * Appendix A — Centralized Tunable Campaign Configuration
@@ -97,6 +98,18 @@ export interface CampaignPort {
   team: 'player' | 'enemy' | 'neutral';
   x: number;
   y: number;
+  /** Port supply level 0..100 (P1-4 merchant supply lines) */
+  supply: number;
+}
+
+export interface MerchantConvoy {
+  id: string;
+  team: 'player' | 'enemy';
+  fromPortId: string;
+  toPortId: string;
+  x: number;
+  y: number;
+  supplyCargo: number;
 }
 
 export interface MapCircleZone {
@@ -125,7 +138,9 @@ export interface PendingEncounter {
 
 export interface CampaignState {
   version: number;
+  scenarioId: string;
   scenarioName: string;
+  admiralId: AdmiralId;
   difficulty: Difficulty;
   seaState: SeaStateId;
   sinkFlagshipCountsAsWin: boolean;
@@ -140,6 +155,8 @@ export interface CampaignState {
   ships: Record<string, CampaignShip>;
   fleets: CampaignFleet[];
   ports: CampaignPort[];
+  merchants: MerchantConvoy[];
+  merchantSpawnTimerMinutes: number;
   islands: MapCircleZone[];
   shoals: MapCircleZone[];
   selectedFleetId: string | null;
@@ -150,6 +167,7 @@ export interface CampaignState {
     shipsCaptured: number;
     shipsSunkEnemy: number;
     shipsLostPlayer: number;
+    merchantsIntercepted: number;
   };
   events: CampaignEventLog[];
   nextEventId: number;
@@ -190,6 +208,7 @@ export interface BattleContext {
     nearIsland: boolean;
   };
   difficulty: Difficulty;
+  admiralId: AdmiralId;
   retreatAllowed: boolean;
 }
 

@@ -5,11 +5,13 @@ import {
   Crown,
   FastForward,
   FolderOpen,
+  GitMerge,
   Home,
   Pause,
   Play,
   RotateCcw,
   Save,
+  Scissors,
   ShieldAlert,
   Swords,
   Wind,
@@ -20,7 +22,9 @@ import {
   CampaignState,
   FleetStatus,
 } from '../campaign/types';
+import { ADMIRAL_PROFILES } from '../campaign/admirals';
 import {
+  findMergeableFleet,
   fleetHasFlagship,
   formatCampaignClock,
   getFleetHpRatio,
@@ -35,6 +39,8 @@ interface StrategicMapViewProps {
   onSelectFleet: (fleetId: string) => void;
   onOrderMove: (fleetId: string, x: number, y: number) => void;
   onOrderReturnPort: (fleetId: string, portId?: string) => void;
+  onSplitFleet: (fleetId: string) => void;
+  onMergeFleets: (primaryId: string, secondaryId: string) => void;
   onSetTimeScale: (scale: 0 | 1 | 2 | 4) => void;
   onEngageEncounter: () => void;
   onRetreatEncounter: () => void;
@@ -59,6 +65,8 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
   onSelectFleet,
   onOrderMove,
   onOrderReturnPort,
+  onSplitFleet,
+  onMergeFleets,
   onSetTimeScale,
   onEngageEncounter,
   onRetreatEncounter,
@@ -71,10 +79,15 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
   const [saveToast, setSaveToast] = useState<string | null>(null);
 
   const clk = formatCampaignClock(campaign.gameMinutes);
+  const admiral = ADMIRAL_PROFILES[campaign.admiralId] ?? ADMIRAL_PROFILES.blackbeard;
   const selectedFleet =
     campaign.fleets.find((f) => f.id === campaign.selectedFleetId && f.shipIds.length > 0) ??
     campaign.fleets.find((f) => f.team === 'player' && f.shipIds.length > 0) ??
     null;
+  const mergeCandidate =
+    selectedFleet && selectedFleet.team === 'player'
+      ? findMergeableFleet(campaign, selectedFleet.id)
+      : null;
 
   const encounterPlayerFleet = campaign.pendingEncounter
     ? campaign.fleets.find((f) => f.id === campaign.pendingEncounter!.playerFleetId) ?? null
@@ -205,8 +218,8 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
             </div>
             <div className="campaign-sub">
               <Wind size={12} style={{ verticalAlign: '-2px' }} />{' '}
-              {SEA_STATE_PRESETS[campaign.seaState].label}（風向 {Math.round(campaign.windDirDeg)}° ·{' '}
-              {campaign.windSpeedKnots} kt）
+              {SEA_STATE_PRESETS[campaign.seaState].label}（風 {Math.round(campaign.windDirDeg)}° ·{' '}
+              {campaign.windSpeedKnots}kt）｜敵帥：{admiral.name}（{admiral.styleTag}）
             </div>
           </div>
         </div>
@@ -392,9 +405,31 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
                   <text x="0" y="29" textAnchor="middle" fontSize="11" fontWeight="800" fill={color}>
                     {port.name}
                   </text>
+                  <text x="0" y="41" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#475569">
+                    補給 {Math.round(port.supply)}%
+                  </text>
                 </g>
               );
             })}
+
+            {/* P1-4: Merchant Supply Convoys */}
+            {campaign.merchants.map((mc) => (
+              <g key={mc.id} transform={`translate(${mc.x}, ${mc.y})`}>
+                <rect
+                  x="-7"
+                  y="-7"
+                  width="14"
+                  height="14"
+                  rx="3"
+                  fill={mc.team === 'player' ? '#0284c7' : '#d97706'}
+                  stroke="#fef3c7"
+                  strokeWidth="1.5"
+                />
+                <text x="0" y="3.5" textAnchor="middle" fontSize="9" fontWeight="900" fill="#fff">
+                  商
+                </text>
+              </g>
+            ))}
 
             {/* Active Sailing Route Lines */}
             {campaign.fleets.map((f) => {
@@ -486,16 +521,42 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
                     {selectedFleet.name}（{STATUS_LABELS[selectedFleet.status]}）
                   </span>
                   {selectedFleet.team === 'player' && (
-                    <button
-                      type="button"
-                      className="nautical-btn"
-                      style={{ minHeight: 36, padding: '4px 10px', fontSize: 12 }}
-                      onClick={() => onOrderReturnPort(selectedFleet.id)}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <Anchor size={13} /> 回港維修
-                      </span>
-                    </button>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="nautical-btn"
+                        style={{ minHeight: 36, padding: '4px 8px', fontSize: 11 }}
+                        onClick={() => onOrderReturnPort(selectedFleet.id)}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                          <Anchor size={12} /> 回港
+                        </span>
+                      </button>
+                      {selectedFleet.shipIds.length >= 2 && (
+                        <button
+                          type="button"
+                          className="nautical-btn"
+                          style={{ minHeight: 36, padding: '4px 8px', fontSize: 11 }}
+                          onClick={() => onSplitFleet(selectedFleet.id)}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <Scissors size={12} /> 分艦
+                          </span>
+                        </button>
+                      )}
+                      {mergeCandidate && (
+                        <button
+                          type="button"
+                          className="nautical-btn active"
+                          style={{ minHeight: 36, padding: '4px 8px', fontSize: 11 }}
+                          onClick={() => onMergeFleets(selectedFleet.id, mergeCandidate.id)}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <GitMerge size={12} /> 合併
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 

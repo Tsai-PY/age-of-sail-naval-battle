@@ -1,4 +1,6 @@
 import { Difficulty, SEA_STATE_PRESETS, SHIP_CLASS_SPECS, SeaStateId, ShipClassId } from '../game/types';
+import { ADMIRAL_PROFILES, AdmiralId } from './admirals';
+import { BUILTIN_SCENARIOS, CampaignScenario } from './scenarios';
 import {
   BattleContext,
   BattleResult,
@@ -54,180 +56,58 @@ function addEvent(
     text,
     tone,
   });
-  if (state.events.length > 24) state.events.pop();
+  if (state.events.length > 28) state.events.pop();
 }
 
 export function createInitialCampaign(
   difficulty: Difficulty = 'veteran',
-  seaState: SeaStateId = 'tradeWinds',
-  sinkFlagshipCountsAsWin = true
+  seaState?: SeaStateId,
+  sinkFlagshipCountsAsWin = true,
+  scenario: CampaignScenario = BUILTIN_SCENARIOS[0],
+  admiralId?: AdmiralId
 ): CampaignState {
-  const preset = SEA_STATE_PRESETS[seaState];
+  const chosenSea = seaState ?? scenario.defaultSeaState;
+  const chosenAdmiral = admiralId ?? scenario.defaultAdmiral;
+  const preset = SEA_STATE_PRESETS[chosenSea];
 
   const ships: Record<string, CampaignShip> = {};
-  const register = (s: CampaignShip) => {
-    ships[s.id] = s;
-    return s.id;
-  };
+  const fleets: CampaignFleet[] = [];
 
-  // Player 3 Fleets (1 Flagship in Fleet 1)
-  const pf1Ships = [
-    register(makeShip('p-flag', '皇家旗艦・勝利號', 'large', 'pf-1', true)),
-    register(makeShip('p-1b', '無畏號', 'medium', 'pf-1')),
-  ];
-  const pf2Ships = [
-    register(makeShip('p-2a', '勇氣號', 'medium', 'pf-2')),
-    register(makeShip('p-2b', '獵鷹號', 'small', 'pf-2')),
-  ];
-  const pf3Ships = [
-    register(makeShip('p-3a', '疾風號', 'small', 'pf-3')),
-    register(makeShip('p-3b', '海燕號', 'small', 'pf-3')),
-  ];
-
-  // Enemy 3 Fleets (1 Flagship in Enemy Fleet 1)
-  const ef1Ships = [
-    register(makeShip('e-flag', '海盜旗艦・安妮女王復仇號', 'large', 'ef-1', true)),
-    register(makeShip('e-1b', '血帆號', 'medium', 'ef-1')),
-  ];
-  const ef2Ships = [
-    register(makeShip('e-2a', '黑珍珠號', 'medium', 'ef-2')),
-    register(makeShip('e-2b', '暗影號', 'small', 'ef-2')),
-  ];
-  const ef3Ships = [
-    register(makeShip('e-3a', '掠奪者號', 'medium', 'ef-3')),
-    register(makeShip('e-3b', '海蛇號', 'small', 'ef-3')),
-  ];
-
-  const ports: CampaignPort[] = [
-    { id: 'port-a', name: '皇家港 (我方)', team: 'player', x: 145, y: 245 },
-    { id: 'port-b', name: '金斯敦港 (我方)', team: 'player', x: 585, y: 315 },
-    { id: 'port-c', name: '拿騷自由港 (中立)', team: 'neutral', x: 430, y: 118 },
-    { id: 'port-d', name: '托爾圖加港 (敵方)', team: 'enemy', x: 855, y: 168 },
-  ];
-
-  const islands = [
-    { id: 'isl-1', name: '牙買加西島', x: 245, y: 185, radius: 52 },
-    { id: 'isl-2', name: '中海珊瑚礁島', x: 510, y: 240, radius: 56 },
-    { id: 'isl-3', name: '巴哈馬北島', x: 410, y: 78, radius: 38 },
-    { id: 'isl-4', name: '聖多明哥南岬', x: 765, y: 420, radius: 54 },
-  ];
-
-  const shoals = [
-    { id: 'sh-1', name: '西礁淺灘', x: 355, y: 365, radius: 54 },
-    { id: 'sh-2', name: '白沙淺灘', x: 575, y: 460, radius: 58 },
-    { id: 'sh-3', name: '東北暗礁帶', x: 720, y: 215, radius: 46 },
-  ];
-
-  const fleets: CampaignFleet[] = [
-    {
-      id: 'pf-1',
-      name: '我方第一艦隊 (旗艦)',
-      team: 'player',
-      x: 225,
-      y: 335,
-      headingDeg: 65,
-      destX: null,
-      destY: null,
+  scenario.fleets.forEach((fDef, fIdx) => {
+    const shipIds: string[] = [];
+    fDef.ships.forEach((sDef, sIdx) => {
+      const sid = `${fDef.id}-s${sIdx}`;
+      ships[sid] = makeShip(sid, sDef.name, sDef.shipClass, fDef.id, !!sDef.isFlagship);
+      shipIds.push(sid);
+    });
+    fleets.push({
+      id: fDef.id,
+      name: fDef.name,
+      team: fDef.team,
+      x: fDef.x,
+      y: fDef.y,
+      headingDeg: fDef.team === 'player' ? 55 : 235,
+      destX: fDef.team === 'enemy' ? Math.max(120, fDef.x - 90 + fIdx * 12) : null,
+      destY: fDef.team === 'enemy' ? Math.max(90, Math.min(540, fDef.y + (fIdx % 2 === 0 ? 25 : -25))) : null,
       targetPortId: null,
       dockedPortId: null,
-      status: 'idle',
-      shipIds: pf1Ships,
+      status: fDef.team === 'enemy' ? 'sailing' : 'idle',
+      shipIds,
       cooldownMinutes: 0,
       forcedEngageMinutes: 0,
       inShoals: false,
-    },
-    {
-      id: 'pf-2',
-      name: '我方第二艦隊',
-      team: 'player',
-      x: 540,
-      y: 410,
-      headingDeg: 35,
-      destX: null,
-      destY: null,
-      targetPortId: null,
-      dockedPortId: null,
-      status: 'idle',
-      shipIds: pf2Ships,
-      cooldownMinutes: 0,
-      forcedEngageMinutes: 0,
-      inShoals: false,
-    },
-    {
-      id: 'pf-3',
-      name: '我方快速巡邏隊',
-      team: 'player',
-      x: 345,
-      y: 515,
-      headingDeg: 45,
-      destX: null,
-      destY: null,
-      targetPortId: null,
-      dockedPortId: null,
-      status: 'idle',
-      shipIds: pf3Ships,
-      cooldownMinutes: 0,
-      forcedEngageMinutes: 0,
-      inShoals: false,
-    },
-    {
-      id: 'ef-1',
-      name: '敵方主力艦隊 (旗艦)',
-      team: 'enemy',
-      x: 725,
-      y: 285,
-      headingDeg: 240,
-      destX: 650,
-      destY: 310,
-      targetPortId: null,
-      dockedPortId: null,
-      status: 'sailing',
-      shipIds: ef1Ships,
-      cooldownMinutes: 0,
-      forcedEngageMinutes: 0,
-      inShoals: false,
-    },
-    {
-      id: 'ef-2',
-      name: '敵方南方艦隊',
-      team: 'enemy',
-      x: 825,
-      y: 510,
-      headingDeg: 275,
-      destX: 690,
-      destY: 485,
-      targetPortId: null,
-      dockedPortId: null,
-      status: 'sailing',
-      shipIds: ef2Ships,
-      cooldownMinutes: 0,
-      forcedEngageMinutes: 0,
-      inShoals: false,
-    },
-    {
-      id: 'ef-3',
-      name: '敵方北方突擊隊',
-      team: 'enemy',
-      x: 560,
-      y: 120,
-      headingDeg: 205,
-      destX: 480,
-      destY: 160,
-      targetPortId: null,
-      dockedPortId: null,
-      status: 'sailing',
-      shipIds: ef3Ships,
-      cooldownMinutes: 0,
-      forcedEngageMinutes: 0,
-      inShoals: false,
-    },
-  ];
+    });
+  });
+
+  const firstPlayerFleet = fleets.find((f) => f.team === 'player')?.id ?? null;
 
   const state: CampaignState = {
     version: CAMPAIGN_CONFIG.stateVersion,
-    scenarioName: '加勒比海霸權戰役',
+    scenarioId: scenario.id,
+    scenarioName: scenario.name,
+    admiralId: chosenAdmiral,
     difficulty,
-    seaState,
+    seaState: chosenSea,
     sinkFlagshipCountsAsWin,
     autoSave: CAMPAIGN_CONFIG.autoSaveDefault,
     gameMinutes: 360, // Day 1, 06:00
@@ -238,10 +118,12 @@ export function createInitialCampaign(
     currentSpeedKnots: preset.currentSpeedKnots,
     ships,
     fleets,
-    ports,
-    islands,
-    shoals,
-    selectedFleetId: 'pf-1',
+    ports: scenario.ports.map((p) => ({ ...p, supply: p.supply ?? 75 })),
+    merchants: [],
+    merchantSpawnTimerMinutes: 240,
+    islands: scenario.islands.map((i) => ({ ...i })),
+    shoals: scenario.shoals.map((s) => ({ ...s })),
+    selectedFleetId: firstPlayerFleet,
     pendingEncounter: null,
     outcome: 'ongoing',
     stats: {
@@ -249,14 +131,16 @@ export function createInitialCampaign(
       shipsCaptured: 0,
       shipsSunkEnemy: 0,
       shipsLostPlayer: 0,
+      merchantsIntercepted: 0,
     },
     events: [],
     nextEventId: 1,
   };
 
+  const adm = ADMIRAL_PROFILES[chosenAdmiral];
   addEvent(
     state,
-    '戰役開始！點選我方艦隊再點擊海圖下達航向，俘獲或擊沉敵方旗艦即可獲勝！',
+    `「${scenario.name}」展開！敵方統帥為 ${adm.name}（${adm.styleTag}），攔截商船可奪取港口補給！`,
     'info'
   );
   return state;
@@ -290,7 +174,6 @@ function getFleetSpeedPerHour(state: CampaignState, fleet: CampaignFleet, headin
   const list = getFleetShips(state, fleet);
   if (list.length === 0) return 0;
 
-  // Chapter 4.2: Fleet speed is governed by its slowest ship (damaged sails slow the fleet!)
   let slowest = 999;
   for (const s of list) {
     const sp = SHIP_CLASS_SPECS[s.shipClass];
@@ -299,7 +182,6 @@ function getFleetSpeedPerHour(state: CampaignState, fleet: CampaignFleet, headin
     if (spd < slowest) slowest = spd;
   }
 
-  // Wind alignment factor on strategic map (downwind faster, upwind slower)
   const windRad = (state.windDirDeg * Math.PI) / 180;
   const cosDiff = Math.cos(headingRad - windRad);
   const windFactor = 0.72 + 0.38 * ((cosDiff + 1) * 0.5);
@@ -355,6 +237,85 @@ export function orderFleetReturnToPort(
   return next;
 }
 
+/**
+ * P1-1: Split off a non-flagship ship (or last ship) into a new independent fleet
+ */
+export function splitFleet(state: CampaignState, fleetId: string): CampaignState {
+  const next = structuredClone(state);
+  const fleet = next.fleets.find((f) => f.id === fleetId && f.team === 'player');
+  if (!fleet || fleet.shipIds.length < 2) return state;
+
+  // Prefer splitting off a non-flagship ship
+  const shipIdToSplit =
+    fleet.shipIds.find((id) => !next.ships[id]?.isFlagship) ?? fleet.shipIds[fleet.shipIds.length - 1];
+  fleet.shipIds = fleet.shipIds.filter((id) => id !== shipIdToSplit);
+
+  const newId = `pf-split-${Date.now().toString(36).slice(-4)}`;
+  const splitShip = next.ships[shipIdToSplit];
+  if (splitShip) splitShip.fleetId = newId;
+
+  const newFleet: CampaignFleet = {
+    id: newId,
+    name: `${splitShip?.name ?? '分遣艦'} 分遣隊`,
+    team: 'player',
+    x: Math.min(CAMPAIGN_CONFIG.mapWidth - 30, fleet.x + 28),
+    y: Math.min(CAMPAIGN_CONFIG.mapHeight - 30, fleet.y + 22),
+    headingDeg: fleet.headingDeg,
+    destX: null,
+    destY: null,
+    targetPortId: null,
+    dockedPortId: null,
+    status: 'idle',
+    shipIds: [shipIdToSplit],
+    cooldownMinutes: 0,
+    forcedEngageMinutes: 0,
+    inShoals: false,
+  };
+  next.fleets.push(newFleet);
+  next.selectedFleetId = newId;
+  addEvent(next, `分艦完成！${splitShip?.name} 已獨立編為「${newFleet.name}」。`, 'info');
+  return next;
+}
+
+/**
+ * P1-1: Find a nearby allied fleet that can merge with `fleetId`
+ */
+export function findMergeableFleet(state: CampaignState, fleetId: string): CampaignFleet | null {
+  const fleet = state.fleets.find((f) => f.id === fleetId && f.team === 'player');
+  if (!fleet || fleet.shipIds.length === 0) return null;
+  for (const other of state.fleets) {
+    if (other.id === fleet.id || other.team !== 'player' || other.shipIds.length === 0) continue;
+    if (fleet.shipIds.length + other.shipIds.length > CAMPAIGN_CONFIG.maxShipsPerFleet) continue;
+    if (Math.hypot(other.x - fleet.x, other.y - fleet.y) <= 85) {
+      return other;
+    }
+  }
+  return null;
+}
+
+export function mergeFleets(
+  state: CampaignState,
+  primaryFleetId: string,
+  secondaryFleetId: string
+): CampaignState {
+  const next = structuredClone(state);
+  const a = next.fleets.find((f) => f.id === primaryFleetId && f.team === 'player');
+  const b = next.fleets.find((f) => f.id === secondaryFleetId && f.team === 'player');
+  if (!a || !b || a.shipIds.length + b.shipIds.length > CAMPAIGN_CONFIG.maxShipsPerFleet) {
+    return state;
+  }
+
+  for (const sid of b.shipIds) {
+    a.shipIds.push(sid);
+    if (next.ships[sid]) next.ships[sid].fleetId = a.id;
+  }
+  b.shipIds = [];
+  next.fleets = next.fleets.filter((f) => f.id !== b.id);
+  next.selectedFleetId = a.id;
+  addEvent(next, `艦隊合併完成！${b.name} 已併入 ${a.name}（現有 ${a.shipIds.length} 艘）。`, 'info');
+  return next;
+}
+
 function findNearestFriendlyPort(state: CampaignState, fleet: CampaignFleet): CampaignPort | null {
   const valid = state.ports.filter((p) => p.team === fleet.team || p.team === 'neutral');
   if (valid.length === 0) return null;
@@ -365,11 +326,107 @@ function findNearestFriendlyPort(state: CampaignState, fleet: CampaignFleet): Ca
   );
 }
 
+/**
+ * P1-4: Spawn & move Merchant Supply Convoys + Interception
+ */
+function updateMerchantConvoys(state: CampaignState, deltaGameMinutes: number, deltaGameHours: number) {
+  state.merchantSpawnTimerMinutes -= deltaGameMinutes;
+  if (state.merchantSpawnTimerMinutes <= 0 && state.merchants.length < 4) {
+    state.merchantSpawnTimerMinutes = 420; // Spawn every ~7 game hours
+    const pPorts = state.ports.filter((p) => p.team === 'player');
+    const ePorts = state.ports.filter((p) => p.team === 'enemy');
+    const nPorts = state.ports.filter((p) => p.team === 'neutral');
+
+    // Player merchant: Port A -> Port B or Neutral
+    if (pPorts.length >= 2 && !state.merchants.some((m) => m.team === 'player')) {
+      state.merchants.push({
+        id: `mc-p-${Date.now().toString(36).slice(-4)}`,
+        team: 'player',
+        fromPortId: pPorts[0].id,
+        toPortId: pPorts[1].id,
+        x: pPorts[0].x,
+        y: pPorts[0].y,
+        supplyCargo: 32,
+      });
+    }
+    // Enemy merchant: Enemy Port -> Neutral Port (or reverse)
+    if (ePorts.length >= 1 && nPorts.length >= 1 && !state.merchants.some((m) => m.team === 'enemy')) {
+      state.merchants.push({
+        id: `mc-e-${Date.now().toString(36).slice(-4)}`,
+        team: 'enemy',
+        fromPortId: nPorts[0].id,
+        toPortId: ePorts[0].id,
+        x: nPorts[0].x,
+        y: nPorts[0].y,
+        supplyCargo: 32,
+      });
+    }
+  }
+
+  for (let i = state.merchants.length - 1; i >= 0; i--) {
+    const m = state.merchants[i];
+    const dest = state.ports.find((p) => p.id === m.toPortId);
+    if (!dest) {
+      state.merchants.splice(i, 1);
+      continue;
+    }
+
+    const dx = dest.x - m.x;
+    const dy = dest.y - m.y;
+    const dist = Math.hypot(dx, dy);
+    const speed = CAMPAIGN_CONFIG.baseMapSpeedPerHour * 0.68;
+
+    if (dist <= 10) {
+      dest.supply = Math.min(100, dest.supply + m.supplyCargo);
+      if (m.team === 'player') {
+        addEvent(state, `📦 我方商船抵達 ${dest.name}，補給提升至 ${Math.round(dest.supply)}%！`, 'info');
+      }
+      state.merchants.splice(i, 1);
+      continue;
+    }
+
+    m.x += (dx / dist) * Math.min(dist, speed * deltaGameHours);
+    m.y += (dy / dist) * Math.min(dist, speed * deltaGameHours);
+
+    // Check interception by opposing fleets!
+    const opposingFleets = state.fleets.filter(
+      (f) => f.team !== m.team && f.shipIds.length > 0 && f.status !== 'repairing'
+    );
+    let intercepted = false;
+    for (const f of opposingFleets) {
+      if (Math.hypot(f.x - m.x, f.y - m.y) <= 34) {
+        intercepted = true;
+        const nearestPort = findNearestFriendlyPort(state, f);
+        if (nearestPort) {
+          nearestPort.supply = Math.min(100, nearestPort.supply + m.supplyCargo);
+        }
+        if (f.team === 'player') {
+          state.stats.merchantsIntercepted += 1;
+          addEvent(
+            state,
+            `💰 ${f.name} 成功攔截敵方補給商船！奪取 +${m.supplyCargo} 補給送往 ${nearestPort?.name ?? '友港'}！`,
+            'victory'
+          );
+        } else {
+          addEvent(state, `⚠️ 我方商船遭到 ${f.name} 攔截掠奪！`, 'warn');
+        }
+        break;
+      }
+    }
+    if (intercepted) {
+      state.merchants.splice(i, 1);
+    }
+  }
+}
+
 function updateEnemyStrategicAI(state: CampaignState) {
+  const admiral = ADMIRAL_PROFILES[state.admiralId] ?? ADMIRAL_PROFILES.blackbeard;
+  const diffMult = state.difficulty === 'admiral' ? 1.2 : state.difficulty === 'novice' ? 0.8 : 1.0;
   const detectRadius =
-    CAMPAIGN_CONFIG.mapWidth *
-    CAMPAIGN_CONFIG.aiDetectRadiusRatio *
-    (state.difficulty === 'admiral' ? 1.25 : state.difficulty === 'novice' ? 0.8 : 1.0);
+    CAMPAIGN_CONFIG.mapWidth * CAMPAIGN_CONFIG.aiDetectRadiusRatio * admiral.detectMult * diffMult;
+
+  // Caution shifts the HP threshold at which the Admiral returns to port!
+  const repairThreshold = CAMPAIGN_CONFIG.aiRepairThreshold + (admiral.caution - 0.35) * 0.35;
 
   const playerFleets = state.fleets.filter(
     (f) => f.team === 'player' && f.shipIds.length > 0 && f.status !== 'repairing'
@@ -380,7 +437,6 @@ function updateEnemyStrategicAI(state: CampaignState) {
 
     const hpRatio = getFleetHpRatio(state, ef);
 
-    // If currently repairing at port, stay until repaired above resume threshold
     if (ef.status === 'repairing') {
       if (hpRatio >= CAMPAIGN_CONFIG.aiResumeThreshold) {
         ef.status = 'sailing';
@@ -393,8 +449,7 @@ function updateEnemyStrategicAI(state: CampaignState) {
       continue;
     }
 
-    // Chapter 10: Return to port when total HP < 35%
-    if (hpRatio < CAMPAIGN_CONFIG.aiRepairThreshold && ef.status !== 'returning') {
+    if (hpRatio < repairThreshold && ef.status !== 'returning') {
       const port = findNearestFriendlyPort(state, ef);
       if (port) {
         ef.status = 'returning';
@@ -407,30 +462,32 @@ function updateEnemyStrategicAI(state: CampaignState) {
 
     if (ef.status === 'returning' || ef.status === 'retreating') continue;
 
-    // Detect nearby player fleets
-    let nearestTarget: CampaignFleet | null = null;
-    let bestDist = detectRadius;
+    // Score nearby player fleets (Nelson prioritizes player's flagship fleet!)
+    let bestTarget: CampaignFleet | null = null;
+    let bestScore = -1;
     for (const pf of playerFleets) {
       const d = Math.hypot(pf.x - ef.x, pf.y - ef.y);
-      if (d < bestDist) {
-        bestDist = d;
-        nearestTarget = pf;
+      if (d > detectRadius) continue;
+      const flagBonus = fleetHasFlagship(state, pf) ? 1 + admiral.flagshipFocus * 0.9 : 1;
+      const score = ((detectRadius - d) / detectRadius) * flagBonus;
+      if (score > bestScore) {
+        bestScore = score;
+        bestTarget = pf;
       }
     }
 
-    if (nearestTarget) {
+    if (bestTarget) {
       const myStrength = getFleetHpRatio(state, ef) * ef.shipIds.length;
-      const theirStrength = getFleetHpRatio(state, nearestTarget) * nearestTarget.shipIds.length;
-      if (myStrength >= theirStrength * 0.72) {
-        // Pursue!
-        ef.destX = nearestTarget.x;
-        ef.destY = nearestTarget.y;
+      const theirStrength = getFleetHpRatio(state, bestTarget) * bestTarget.shipIds.length;
+      const engageRatio = 1.05 - admiral.aggression * 0.45;
+      if (myStrength >= theirStrength * engageRatio) {
+        ef.destX = bestTarget.x;
+        ef.destY = bestTarget.y;
         ef.status = 'sailing';
         continue;
       }
     }
 
-    // Patrol random safe waypoint away from islands & shoals
     if (ef.status === 'idle' || ef.destX === null || ef.destY === null) {
       for (let attempt = 0; attempt < 8; attempt++) {
         const wx = 180 + Math.random() * 720;
@@ -460,9 +517,9 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
   const deltaGameDays = deltaGameHours / 24;
 
   next.gameMinutes += deltaGameMinutes;
-  // Gentle realistic wind rotation over time
   next.windDirDeg = (next.windDirDeg + deltaGameHours * 2.2 + 360) % 360;
 
+  updateMerchantConvoys(next, deltaGameMinutes, deltaGameHours);
   updateEnemyStrategicAI(next);
 
   for (const fleet of next.fleets) {
@@ -475,30 +532,42 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
       fleet.forcedEngageMinutes = Math.max(0, fleet.forcedEngageMinutes - deltaGameMinutes);
     }
 
-    // Port Repairing (Chapter 5)
+    // Port Repairing (P0-3 + P1-4 supply constraint)
     if (fleet.status === 'repairing' && fleet.dockedPortId) {
       const port = next.ports.find((p) => p.id === fleet.dockedPortId);
       const isOwnPort = port?.team === fleet.team;
-      const hullRate = isOwnPort
-        ? CAMPAIGN_CONFIG.portRepairRatePlayer
-        : CAMPAIGN_CONFIG.portRepairRateNeutral;
-      const crewRate = isOwnPort
-        ? CAMPAIGN_CONFIG.crewRecoverRatePlayer
-        : CAMPAIGN_CONFIG.crewRecoverRateNeutral;
+      const hasSupply = !port || port.supply > 5;
+      const supplyFactor = hasSupply ? 1.0 : 0.25;
+
+      const hullRate =
+        (isOwnPort
+          ? CAMPAIGN_CONFIG.portRepairRatePlayer
+          : CAMPAIGN_CONFIG.portRepairRateNeutral) * supplyFactor;
+      const crewRate =
+        (isOwnPort
+          ? CAMPAIGN_CONFIG.crewRecoverRatePlayer
+          : CAMPAIGN_CONFIG.crewRecoverRateNeutral) * supplyFactor;
 
       let allFull = true;
+      let anyRepaired = false;
       for (const sid of fleet.shipIds) {
         const s = next.ships[sid];
         if (!s) continue;
+        const prevHp = s.hullHp;
+        const prevCrew = s.crew;
         s.hullHp = Math.min(s.maxHullHp, s.hullHp + s.maxHullHp * hullRate * deltaGameDays);
         s.sailHp = Math.min(
           s.maxSailHp,
           s.sailHp + s.maxSailHp * hullRate * CAMPAIGN_CONFIG.portSailRepairMultiplier * deltaGameDays
         );
         s.crew = Math.min(s.maxCrew, s.crew + s.maxCrew * crewRate * deltaGameDays);
+        if (s.hullHp > prevHp + 0.01 || s.crew > prevCrew + 0.01) anyRepaired = true;
         if (s.hullHp < s.maxHullHp - 0.5 || s.crew < s.maxCrew - 0.5 || s.sailHp < s.maxSailHp - 0.5) {
           allFull = false;
         }
+      }
+      if (anyRepaired && port && port.supply > 0) {
+        port.supply = Math.max(0, port.supply - 14 * deltaGameDays);
       }
       if (allFull && fleet.team === 'player') {
         addEvent(next, `${fleet.name} 在港口維修補給完畢，已恢復滿編戰力！`, 'info');
@@ -507,7 +576,6 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
       continue;
     }
 
-    // Fleet movement
     if (
       (fleet.status === 'sailing' ||
         fleet.status === 'returning' ||
@@ -530,13 +598,13 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
           fleet.dockedPortId = fleet.targetPortId;
           if (fleet.team === 'player') {
             const p = next.ports.find((pt) => pt.id === fleet.targetPortId);
-            addEvent(next, `${fleet.name} 抵達 ${p?.name ?? '港口'}，開始維修與補充船員。`, 'info');
+            const lowWarn = p && p.supply <= 10 ? '（⚠️ 補給偏低，維修速率受限）' : '';
+            addEvent(next, `${fleet.name} 抵達 ${p?.name ?? '港口'} 開始維修補給${lowWarn}。`, 'info');
           }
         } else {
           fleet.status = 'idle';
         }
       } else {
-        // Heading: 0 deg = North (-Y), 90 deg = East (+X)
         const headingRad = Math.atan2(dx, -dy);
         fleet.headingDeg = Math.round(((headingRad * 180) / Math.PI + 360) % 360);
         const speed = getFleetSpeedPerHour(next, fleet, headingRad);
@@ -544,7 +612,6 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
         let nx = fleet.x + (dx / dist) * stepDist;
         let ny = fleet.y + (dy / dist) * stepDist;
 
-        // Island collision avoidance (Chapter 3: fleets cannot sail through islands)
         for (const isl of next.islands) {
           const ix = nx - isl.x;
           const iy = ny - isl.y;
@@ -561,7 +628,6 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
       }
     }
 
-    // Shallow hazard water check (Chapter 3 & Appendix A: 1%/2%/3% HP per game hour)
     const nowInShoals = next.shoals.some(
       (sh) => Math.hypot(fleet.x - sh.x, fleet.y - sh.y) < sh.radius
     );
@@ -580,7 +646,6 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
     }
   }
 
-  // Encounter detection (Chapter 6)
   const encounterRadius = CAMPAIGN_CONFIG.mapWidth * CAMPAIGN_CONFIG.encounterRadiusRatio;
   const pFleets = next.fleets.filter((f) => f.team === 'player' && f.shipIds.length > 0);
   const eFleets = next.fleets.filter((f) => f.team === 'enemy' && f.shipIds.length > 0);
@@ -593,9 +658,9 @@ export function stepCampaign(state: CampaignState, realDt: number): CampaignStat
       if (dist <= encounterRadius) {
         const midX = (pf.x + ef.x) * 0.5;
         const midY = (pf.y + ef.y) * 0.5;
-        const nearShoals = next.shoals.some((s) => Math.hypot(midX - s.x, midY - s.y) < s.radius + 40);
+        const nearShoals = next.shoals.some((s) => Math.hypot(midX - s.x, midY - s.y) < s.radius + 45);
         const nearIsland = next.islands.some((i) => Math.hypot(midX - i.x, midY - i.y) < i.radius + 55);
-        next.timeScale = 0; // Auto-pause on encounter
+        next.timeScale = 0;
         next.pendingEncounter = {
           playerFleetId: pf.id,
           enemyFleetId: ef.id,
@@ -692,6 +757,7 @@ export function buildBattleContext(state: CampaignState): BattleContext | null {
       nearIsland: enc.nearIsland,
     },
     difficulty: state.difficulty,
+    admiralId: state.admiralId,
     retreatAllowed: !enc.forced,
   };
 }
@@ -709,14 +775,12 @@ export function applyBattleResult(state: CampaignState, result: BattleResult): C
     if (!ship) continue;
 
     if (sr.status === 'sunk') {
-      // Permanently remove sunk ship from its fleet
       if (pf) pf.shipIds = pf.shipIds.filter((id) => id !== sr.id);
       if (ef) ef.shipIds = ef.shipIds.filter((id) => id !== sr.id);
       delete next.ships[sr.id];
       if (sr.team === 'enemy') next.stats.shipsSunkEnemy += 1;
       else next.stats.shipsLostPlayer += 1;
     } else if (sr.status === 'captured') {
-      // Transfer captured enemy ship into player fleet!
       if (ef) ef.shipIds = ef.shipIds.filter((id) => id !== sr.id);
       if (pf && !pf.shipIds.includes(sr.id)) {
         pf.shipIds.push(sr.id);
@@ -725,7 +789,7 @@ export function applyBattleResult(state: CampaignState, result: BattleResult): C
       ship.hullHp = Math.max(10, sr.hullHp);
       ship.sailHp = Math.max(10, sr.sailHp);
       ship.crew = Math.max(10, sr.crew);
-      ship.isFlagship = false; // Captured enemy flagship is now a prize ship
+      ship.isFlagship = false;
       if (!ship.name.startsWith('俘獲・')) ship.name = `俘獲・${ship.name}`;
       next.stats.shipsCaptured += 1;
     } else {
@@ -735,7 +799,6 @@ export function applyBattleResult(state: CampaignState, result: BattleResult): C
     }
   }
 
-  // Separate surviving fleets and apply encounter cooldown (Chapter 6.6)
   if (pf && ef) {
     let dx = pf.x - ef.x;
     let dy = pf.y - ef.y;
@@ -762,7 +825,6 @@ export function applyBattleResult(state: CampaignState, result: BattleResult): C
     }
   }
 
-  // Flagship Victory / Defeat Check (Chapter 11 & P0-2)
   const playerFlagshipsRemaining = next.fleets
     .filter((f) => f.team === 'player')
     .some((f) => fleetHasFlagship(next, f));
@@ -783,9 +845,9 @@ export function applyBattleResult(state: CampaignState, result: BattleResult): C
   } else if (!enemyFlagshipsRemaining || !anyEnemyShips) {
     next.outcome = 'victory';
     next.timeScale = 0;
-    addEvent(next, '🏆 敵方旗艦已全數瓦解！我方贏得加勒比海戰役大捷！', 'victory');
+    addEvent(next, '🏆 敵方旗艦已全數瓦解！我方贏得戰役大捷！', 'victory');
   } else {
-    next.timeScale = 0; // Pause briefly after battle so player can inspect damage & decide next move
+    next.timeScale = 0;
     const summary =
       result.outcome === 'player_win'
         ? `戰術海戰勝利！俘獲 ${result.capturedShipIds.length} 艘敵艦，損傷已延續回戰略海圖。`
@@ -824,6 +886,17 @@ export function loadCampaignFromStorage(): CampaignState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CampaignState;
     if (!parsed || typeof parsed.version !== 'number') return null;
+    // Migrate older saves missing P1 fields cleanly
+    if (!parsed.merchants) parsed.merchants = [];
+    if (typeof parsed.merchantSpawnTimerMinutes !== 'number') parsed.merchantSpawnTimerMinutes = 240;
+    if (!parsed.admiralId) parsed.admiralId = 'blackbeard';
+    if (!parsed.scenarioId) parsed.scenarioId = 'caribbean-pirates';
+    if (parsed.ports) {
+      parsed.ports = parsed.ports.map((p) => ({ ...p, supply: p.supply ?? 75 }));
+    }
+    if (parsed.stats && typeof parsed.stats.merchantsIntercepted !== 'number') {
+      parsed.stats.merchantsIntercepted = 0;
+    }
     return parsed;
   } catch {
     return null;

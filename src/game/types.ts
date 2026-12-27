@@ -5,6 +5,7 @@ export type CameraMode = 'follow' | 'tactical' | 'deck';
 export type GamePhase = 'menu' | 'playing' | 'victory' | 'defeat';
 export type ShipClassId = 'small' | 'medium' | 'large';
 export type FleetModeId = '1v1' | '2v2' | '2v1' | '1v2';
+export type WingmanOrder = 'engage' | 'follow' | 'hold_fire' | 'board_target';
 
 export interface ShipClassSpec {
   id: ShipClassId;
@@ -246,6 +247,7 @@ export interface HudSnapshot {
   boarding: BoardingState | null;
   capturedCount: number;
   tacticalTimeScale: 0 | 1 | 2;
+  wingmanOrder: WingmanOrder;
   isCampaignBattle: boolean;
   retreatAllowed: boolean;
   minimapShips: MinimapShipDot[];
