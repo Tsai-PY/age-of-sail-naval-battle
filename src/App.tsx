@@ -835,263 +835,273 @@ export default function App() {
         </div>
       )}
 
-      {/* START / VICTORY / DEFEAT / SETTINGS MODAL */}
+      {/* START / VICTORY / DEFEAT / SETTINGS MODAL (Horizontal Landscape Layout) */}
       {appMode !== 'campaign_map' &&
         (hud?.phase === 'menu' ||
           hud?.phase === 'victory' ||
           hud?.phase === 'defeat' ||
           showSettings) && (
         <div className="modal-backdrop">
-          <div className="modal-card" role="dialog" aria-modal="true" aria-label="海戰指揮室">
-            <h1 className="modal-title">
-              <Anchor size={26} />
-              {hud?.phase === 'victory'
-                ? '大獲全勝！擊沉敵方艦隊'
-                : hud?.phase === 'defeat'
-                  ? '我方艦隊沉沒 — 敗北'
-                  : showSettings && hud?.phase === 'playing'
-                    ? '艦隊與海象設定'
-                    : '風帆海戰模擬器'}
-            </h1>
-            <p className="modal-subtitle">
-              {hud?.phase === 'victory'
-                ? `耗時 ${hud.elapsedSeconds} 秒｜發射 ${hud.playerShotsFired} 發砲彈｜命中率 ${accuracy}%。你完美駕馭了風力與洋流！`
-                : hud?.phase === 'defeat'
-                  ? `我方戰艦在激烈砲火中沉沒（命中率 ${accuracy}%）。調整艦種配置或航向再戰一場！`
-                  : '17 世紀加勒比海方塊戰艦對決：自由編組 1v1 / 2v2 / 2v1 / 1v2 艦隊，選擇大中小三級戰艦，駕馭風向與洋流決一勝負！'}
-            </p>
+          <div className="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-label="海戰指揮室">
+            <div className="modal-header-row">
+              <h1 className="modal-title" style={{ margin: 0, fontSize: 21 }}>
+                <Anchor size={22} />
+                {hud?.phase === 'victory'
+                  ? '大獲全勝！擊沉敵方艦隊'
+                  : hud?.phase === 'defeat'
+                    ? '我方艦隊沉沒 — 敗北'
+                    : showSettings && hud?.phase === 'playing'
+                      ? '艦隊與海象設定'
+                      : '風帆海戰模擬器'}
+              </h1>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                {hud?.phase === 'victory'
+                  ? `耗時 ${hud.elapsedSeconds} 秒｜發射 ${hud.playerShotsFired} 發｜命中率 ${accuracy}%`
+                  : hud?.phase === 'defeat'
+                    ? `命中率 ${accuracy}%｜調整艦種或戰術再戰！`
+                    : '雙層即時戰略海圖＋3D 風力洋流海戰 · 登船甲板白刃戰 · 6 位歷史名將 AI'}
+              </span>
+            </div>
 
-            {/* P1-6 Historical Campaign Scenarios */}
-            <div className="option-group">
-              <div className="option-label">戰役歷史情境（3 套內建＋自訂編輯器）</div>
-              <div className="option-grid">
-                {BUILTIN_SCENARIOS.map((sc, idx) => (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    className={`nautical-btn ${selectedScenarioIdx === idx ? 'active' : ''}`}
-                    onClick={() => {
-                      setSelectedScenarioIdx(idx);
-                      setSelectedAdmiral(sc.defaultAdmiral);
-                      setSeaState(sc.defaultSeaState);
-                    }}
-                  >
-                    <span>{sc.name}</span>
-                    <span className="sub-hint">{ADMIRAL_PROFILES[sc.defaultAdmiral].styleTag}</span>
-                  </button>
-                ))}
+            <div className="setup-columns">
+              {/* LEFT COLUMN: Campaign Scenario, Admiral AI, Sea State, Difficulty */}
+              <div className="setup-col">
+                <div className="option-group">
+                  <div className="option-label">戰役歷史情境（3 套內建＋編輯器）</div>
+                  <div className="option-grid">
+                    {BUILTIN_SCENARIOS.map((sc, idx) => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        className={`nautical-btn ${selectedScenarioIdx === idx ? 'active' : ''}`}
+                        onClick={() => {
+                          setSelectedScenarioIdx(idx);
+                          setSelectedAdmiral(sc.defaultAdmiral);
+                          setSeaState(sc.defaultSeaState);
+                        }}
+                      >
+                        <span>{sc.name}</span>
+                        <span className="sub-hint">{ADMIRAL_PROFILES[sc.defaultAdmiral].styleTag}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="option-group">
+                  <div className="option-label">敵方統帥名將 AI 性格</div>
+                  <div className="option-grid">
+                    {ADMIRAL_LIST.map((aid) => {
+                      const adm = ADMIRAL_PROFILES[aid];
+                      return (
+                        <button
+                          key={aid}
+                          type="button"
+                          className={`nautical-btn ${selectedAdmiral === aid ? 'active' : ''}`}
+                          onClick={() => setSelectedAdmiral(aid)}
+                        >
+                          <span>{adm.name.split('・')[0]}</span>
+                          <span className="sub-hint">{adm.styleTag}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="option-group">
+                  <div className="option-label">海象與風浪預設</div>
+                  <div className="option-grid">
+                    {(Object.keys(SEA_STATE_PRESETS) as SeaStateId[]).map((id) => {
+                      const p = SEA_STATE_PRESETS[id];
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`nautical-btn ${seaState === id ? 'active' : ''}`}
+                          onClick={() => handleSeaStateChange(id)}
+                        >
+                          <span>{p.label}</span>
+                          <span className="sub-hint">
+                            風 {p.windSpeedKnots}kt · 流 {p.currentSpeedKnots}kt
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="option-group">
+                  <div className="option-label">敵艦 AI 船長難度</div>
+                  <div className="option-grid">
+                    {DIFFICULTY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`nautical-btn ${difficulty === opt.id ? 'active' : ''}`}
+                        onClick={() => handleDifficultyChange(opt.id)}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="sub-hint">{opt.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* RIGHT COLUMN: Skirmish Fleet Count, Player/Enemy Ship Class, Quick Tips */}
+              <div className="setup-col">
+                <div className="option-group">
+                  <div className="option-label">快速遭遇戰數量對陣（我方 vs 敵方）</div>
+                  <div className="option-grid-4">
+                    {FLEET_MODE_LIST.map((mId) => {
+                      const m = FLEET_MODES[mId];
+                      return (
+                        <button
+                          key={mId}
+                          type="button"
+                          className={`nautical-btn ${fleetMode === mId ? 'active' : ''}`}
+                          onClick={() => handleFleetModeChange(mId)}
+                        >
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="option-group">
+                  <div className="option-label">我方戰艦級別（大火力強 · 小操舵靈活）</div>
+                  <div className="option-grid">
+                    {SHIP_CLASS_LIST.map((cid) => {
+                      const sp = SHIP_CLASS_SPECS[cid];
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          className={`nautical-btn ${playerClass === cid ? 'active' : ''}`}
+                          onClick={() => handlePlayerClassChange(cid)}
+                        >
+                          <span>{sp.label}</span>
+                          <span className="sub-hint">
+                            HP {sp.maxHullHp} · {sp.maxCrew}人 · {sp.cannonsPerSide}砲
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="option-group">
+                  <div className="option-label">敵方戰艦級別</div>
+                  <div className="option-grid">
+                    {SHIP_CLASS_LIST.map((cid) => {
+                      const sp = SHIP_CLASS_SPECS[cid];
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          className={`nautical-btn ${enemyClass === cid ? 'active' : ''}`}
+                          onClick={() => handleEnemyClassChange(cid)}
+                        >
+                          <span>{sp.label}</span>
+                          <span className="sub-hint">
+                            HP {sp.maxHullHp} · {sp.cannonsPerSide}砲
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="tips-box" style={{ marginTop: 4, padding: '8px 10px', fontSize: 11.5 }}>
+                  <strong style={{ color: '#f0c96e', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Shield size={12} /> 航海與艦隊指揮要訣
+                  </strong>
+                  <div>• 粉紅扇形射界亮起即可齊射；靠近敵艦 36m 按 B 發動登船甲板戰（可佔領或炸沉）。</div>
+                  <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 齊射 · B 登船 · Tab 切換戰艦 · P 暫停 · C 視角。</div>
+                </div>
               </div>
             </div>
 
-            {/* P1-2 Six Admiral AI Personalities */}
-            <div className="option-group">
-              <div className="option-label">敵方統帥名將 AI 性格</div>
-              <div className="option-grid">
-                {ADMIRAL_LIST.map((aid) => {
-                  const adm = ADMIRAL_PROFILES[aid];
-                  return (
-                    <button
-                      key={aid}
-                      type="button"
-                      className={`nautical-btn ${selectedAdmiral === aid ? 'active' : ''}`}
-                      onClick={() => setSelectedAdmiral(aid)}
-                    >
-                      <span>{adm.name.split('・')[0]}</span>
-                      <span className="sub-hint">{adm.styleTag}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Fleet Matchup Mode */}
-            <div className="option-group">
-              <div className="option-label">戰船數量對陣（我方 vs 敵方）</div>
-              <div className="option-grid-4">
-                {FLEET_MODE_LIST.map((mId) => {
-                  const m = FLEET_MODES[mId];
-                  return (
-                    <button
-                      key={mId}
-                      type="button"
-                      className={`nautical-btn ${fleetMode === mId ? 'active' : ''}`}
-                      onClick={() => handleFleetModeChange(mId)}
-                    >
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Player Ship Class */}
-            <div className="option-group">
-              <div className="option-label">我方戰艦級別（大火力強 · 小操舵靈活）</div>
-              <div className="option-grid">
-                {SHIP_CLASS_LIST.map((cid) => {
-                  const sp = SHIP_CLASS_SPECS[cid];
-                  return (
-                    <button
-                      key={cid}
-                      type="button"
-                      className={`nautical-btn ${playerClass === cid ? 'active' : ''}`}
-                      onClick={() => handlePlayerClassChange(cid)}
-                    >
-                      <span>{sp.label}</span>
-                      <span className="sub-hint">
-                        HP {sp.maxHullHp} · 船員 {sp.maxCrew} · {sp.cannonsPerSide}砲
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Enemy Ship Class */}
-            <div className="option-group">
-              <div className="option-label">敵方戰艦級別</div>
-              <div className="option-grid">
-                {SHIP_CLASS_LIST.map((cid) => {
-                  const sp = SHIP_CLASS_SPECS[cid];
-                  return (
-                    <button
-                      key={cid}
-                      type="button"
-                      className={`nautical-btn ${enemyClass === cid ? 'active' : ''}`}
-                      onClick={() => handleEnemyClassChange(cid)}
-                    >
-                      <span>{sp.label}</span>
-                      <span className="sub-hint">
-                        HP {sp.maxHullHp} · {sp.cannonsPerSide}砲
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Sea State */}
-            <div className="option-group">
-              <div className="option-label">海象與風浪預設</div>
-              <div className="option-grid">
-                {(Object.keys(SEA_STATE_PRESETS) as SeaStateId[]).map((id) => {
-                  const p = SEA_STATE_PRESETS[id];
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`nautical-btn ${seaState === id ? 'active' : ''}`}
-                      onClick={() => handleSeaStateChange(id)}
-                    >
-                      <span>{p.label}</span>
-                      <span className="sub-hint">
-                        風 {p.windSpeedKnots}kt · 流 {p.currentSpeedKnots}kt
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* AI Difficulty */}
-            <div className="option-group">
-              <div className="option-label">敵艦 AI 船長難度</div>
-              <div className="option-grid">
-                {DIFFICULTY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`nautical-btn ${difficulty === opt.id ? 'active' : ''}`}
-                    onClick={() => handleDifficultyChange(opt.id)}
-                  >
-                    <span>{opt.label}</span>
-                    <span className="sub-hint">{opt.desc}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {appMode === 'campaign_battle' &&
-            (hud?.phase === 'victory' || hud?.phase === 'defeat') ? (
-              <button
-                type="button"
-                className="primary-cta"
-                onClick={() => handleReturnToStrategicMap()}
-              >
-                結算戰果並返回戰略海圖
-              </button>
-            ) : showSettings && hud?.phase === 'playing' ? (
-              <div className="control-row" style={{ marginTop: 12 }}>
+            {/* HORIZONTAL ACTION FOOTER */}
+            <div className="setup-footer-row">
+              {appMode === 'campaign_battle' &&
+              (hud?.phase === 'victory' || hud?.phase === 'defeat') ? (
                 <button
                   type="button"
                   className="primary-cta"
-                  style={{ flex: 1, marginTop: 0 }}
-                  onClick={() => setShowSettings(false)}
+                  style={{ marginTop: 0 }}
+                  onClick={() => handleReturnToStrategicMap()}
                 >
-                  繼續海戰
+                  結算戰果並返回戰略海圖
                 </button>
-                <button
-                  type="button"
-                  className="nautical-btn"
-                  style={{ minHeight: 52, padding: '0 16px' }}
-                  onClick={handleStart}
-                >
-                  <RotateCcw size={18} />
-                  <span className="sub-hint">套用並開戰</span>
-                </button>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                <button
-                  type="button"
-                  className="primary-cta"
-                  style={{ marginTop: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-                  onClick={() => handleStartCampaign()}
-                >
-                  <MapIcon size={20} />
-                  展開戰役模式（{BUILTIN_SCENARIOS[selectedScenarioIdx]?.name}）
-                </button>
-                <div className="control-row">
+              ) : showSettings && hud?.phase === 'playing' ? (
+                <>
+                  <button
+                    type="button"
+                    className="primary-cta"
+                    style={{ flex: 1, marginTop: 0 }}
+                    onClick={() => setShowSettings(false)}
+                  >
+                    繼續海戰
+                  </button>
                   <button
                     type="button"
                     className="nautical-btn"
-                    style={{ flex: 1, minHeight: 48 }}
+                    style={{ minHeight: 50, padding: '0 18px' }}
                     onClick={handleStart}
                   >
-                    <span>{hud?.phase === 'menu' ? '快速遭遇戰（單場）' : '再戰一局（快速）'}</span>
+                    <RotateCcw size={17} />
+                    <span className="sub-hint">套用並開戰</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="primary-cta"
+                    style={{
+                      flex: 2,
+                      marginTop: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                    }}
+                    onClick={() => handleStartCampaign()}
+                  >
+                    <MapIcon size={19} />
+                    展開戰役模式（{BUILTIN_SCENARIOS[selectedScenarioIdx]?.name}）
                   </button>
                   <button
                     type="button"
                     className="nautical-btn"
-                    style={{ minHeight: 48, padding: '0 12px' }}
+                    style={{ flex: 1, minHeight: 52 }}
+                    onClick={handleStart}
+                  >
+                    <span>{hud?.phase === 'menu' ? '⚔️ 快速遭遇戰' : '⚔️ 再戰一局'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nautical-btn"
+                    style={{ minHeight: 52, padding: '0 16px' }}
                     onClick={() => setShowEditor(true)}
                   >
-                    <span>🗺️ 編輯器</span>
+                    <span>🗺️ 情境編輯器</span>
                   </button>
                   {hasSave && (
                     <button
                       type="button"
                       className="nautical-btn"
-                      style={{ minHeight: 48, padding: '0 12px' }}
+                      style={{ minHeight: 52, padding: '0 16px' }}
                       onClick={handleLoadCampaign}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <FolderOpen size={15} /> 讀檔
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <FolderOpen size={15} /> 讀取存檔
                       </span>
                     </button>
                   )}
-                </div>
-              </div>
-            )}
-
-            <div className="tips-box">
-              <strong style={{ color: '#f0c96e', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <Shield size={13} /> 航海與艦隊指揮要訣
-              </strong>
-              <div>• 羅盤「藍箭頭」為風向、「青虛線箭頭」為洋流，避免船首正對風向（頂風失速）。</div>
-              <div>• 當海面粉紅色扇形射界亮起即可齊射；2 艘我方戰艦時，按 Tab 或點擊左上艦卡可隨時切換指揮，另一艘會由 AI 僚艦自動協戰！</div>
-              <div>• 靠近敵艦 36m 內可點擊「登船作戰」或按 B 發動白刃戰：船型越大（船員多）、受損越輕勝率越高，獲勝後可選擇「佔領戰船」或「炸沉敵艦」！</div>
-              <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 齊射 · B 登船 · 1/2 換彈 · Tab 切換戰艦 · C 切換視角。</div>
+                </>
+              )}
             </div>
           </div>
         </div>
