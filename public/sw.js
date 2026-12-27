@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blocksail-duel-v18';
+const CACHE_NAME = 'blocksail-duel-v19';
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,6 +6,11 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon-180.png',
+  './maps/spanish-armada-1588.jpg',
+  './maps/trafalgar-1805.jpg',
+  './maps/quiberon-bay-1759.jpg',
+  './maps/caribbean-pirates.jpg',
+  './maps/juan-de-fuca.jpg',
 ];
 
 self.addEventListener('install', (event) => {

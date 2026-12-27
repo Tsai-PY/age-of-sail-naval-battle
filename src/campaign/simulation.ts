@@ -157,6 +157,7 @@ export function createInitialCampaign(
     version: CAMPAIGN_CONFIG.stateVersion,
     scenarioId: scenario.id,
     scenarioName: scenario.name,
+    mapImage: scenario.mapImage,
     admiralId: chosenAdmiral,
     difficulty,
     seaState: chosenSea,
@@ -1091,6 +1092,10 @@ export function loadCampaignFromStorage(): CampaignState | null {
     if (typeof parsed.merchantSpawnTimerMinutes !== 'number') parsed.merchantSpawnTimerMinutes = 240;
     if (!parsed.admiralId) parsed.admiralId = 'blackbeard';
     if (!parsed.scenarioId) parsed.scenarioId = 'spanish-armada-1588';
+    if (!parsed.mapImage) {
+      const matched = BUILTIN_SCENARIOS.find((s) => s.id === parsed.scenarioId);
+      if (matched?.mapImage) parsed.mapImage = matched.mapImage;
+    }
     if (!parsed.landPolygons) parsed.landPolygons = [];
     if (!parsed.channels) parsed.channels = [];
     if (!parsed.mapLabels) parsed.mapLabels = [];

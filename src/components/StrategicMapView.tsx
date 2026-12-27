@@ -79,8 +79,9 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
   onRestartCampaign,
   onExitToMenu,
 }) => {
+  const hasChartImage = Boolean(campaign.mapImage);
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [showHydroLayer, setShowHydroLayer] = useState(true);
+  const [showHydroLayer, setShowHydroLayer] = useState(!hasChartImage);
   const [saveToast, setSaveToast] = useState<string | null>(null);
 
   const clk = formatCampaignClock(campaign.gameMinutes);
@@ -108,9 +109,23 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
     if (campaign.pendingEncounter || campaign.outcome !== 'ongoing') return;
     if (!selectedFleet || selectedFleet.team !== 'player') return;
     const svg = e.currentTarget;
-    const rect = svg.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * CAMPAIGN_CONFIG.mapWidth;
-    const y = ((e.clientY - rect.top) / rect.height) * CAMPAIGN_CONFIG.mapHeight;
+    let x: number;
+    let y: number;
+    const ctm = svg.getScreenCTM();
+    if (ctm) {
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      x = svgPt.x;
+      y = svgPt.y;
+    } else {
+      const rect = svg.getBoundingClientRect();
+      x = ((e.clientX - rect.left) / rect.width) * CAMPAIGN_CONFIG.mapWidth;
+      y = ((e.clientY - rect.top) / rect.height) * CAMPAIGN_CONFIG.mapHeight;
+    }
+    x = Math.max(0, Math.min(CAMPAIGN_CONFIG.mapWidth, x));
+    y = Math.max(0, Math.min(CAMPAIGN_CONFIG.mapHeight, y));
     onOrderMove(selectedFleet.id, x, y);
   };
 
@@ -428,64 +443,78 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
               ))}
             </defs>
 
-            {/* Ocean chart background + classic engraved wave stippling */}
-            <rect width={CAMPAIGN_CONFIG.mapWidth} height={CAMPAIGN_CONFIG.mapHeight} fill="url(#seaChartBg)" />
-            <rect width={CAMPAIGN_CONFIG.mapWidth} height={CAMPAIGN_CONFIG.mapHeight} fill="url(#oceanWaveStipple)" />
+            {/* Base Map: High-Resolution Illustrated Sea Chart OR Procedural Vector Chart */}
+            {hasChartImage ? (
+              <image
+                href={campaign.mapImage}
+                x="0"
+                y="0"
+                width={CAMPAIGN_CONFIG.mapWidth}
+                height={CAMPAIGN_CONFIG.mapHeight}
+                preserveAspectRatio="xMidYMid slice"
+              />
+            ) : (
+              <>
+                {/* Ocean chart background + classic engraved wave stippling */}
+                <rect width={CAMPAIGN_CONFIG.mapWidth} height={CAMPAIGN_CONFIG.mapHeight} fill="url(#seaChartBg)" />
+                <rect width={CAMPAIGN_CONFIG.mapWidth} height={CAMPAIGN_CONFIG.mapHeight} fill="url(#oceanWaveStipple)" />
 
-            {/* Antique Nautical Rhumb Lines radiating from chart center */}
-            <g opacity="0.12" stroke="#fef3c7" strokeWidth="1">
-              {[0, 30, 60, 90, 120, 150].map((deg) => (
-                <line
-                  key={`rhumb-${deg}`}
-                  x1={500 - Math.cos((deg * Math.PI) / 180) * 650}
-                  y1={320 - Math.sin((deg * Math.PI) / 180) * 650}
-                  x2={500 + Math.cos((deg * Math.PI) / 180) * 650}
-                  y2={320 + Math.sin((deg * Math.PI) / 180) * 650}
-                />
-              ))}
-            </g>
+                {/* Antique Nautical Rhumb Lines radiating from chart center */}
+                <g opacity="0.12" stroke="#fef3c7" strokeWidth="1">
+                  {[0, 30, 60, 90, 120, 150].map((deg) => (
+                    <line
+                      key={`rhumb-${deg}`}
+                      x1={500 - Math.cos((deg * Math.PI) / 180) * 650}
+                      y1={353 - Math.sin((deg * Math.PI) / 180) * 650}
+                      x2={500 + Math.cos((deg * Math.PI) / 180) * 650}
+                      y2={353 + Math.sin((deg * Math.PI) / 180) * 650}
+                    />
+                  ))}
+                </g>
 
-            {/* Decorative Antique Cartographic Sea Serpent Ornament in corner open water */}
-            <g transform="translate(88, 578) scale(0.85)" opacity="0.58" style={{ pointerEvents: 'none' }}>
-              <path
-                d="M 0 12 Q 12 -4 24 10 T 48 8 T 70 12 Q 78 6 84 12"
-                fill="none"
-                stroke="#c4b5fd"
-                strokeWidth="4.5"
-                strokeLinecap="round"
-              />
-              <path
-                d="M 4 8 L 8 2 L 12 8 M 28 7 L 32 1 L 36 7 M 52 8 L 56 2 L 60 8"
-                fill="none"
-                stroke="#fde047"
-                strokeWidth="1.6"
-              />
-              <circle cx="2" cy="10" r="2.2" fill="#f43f5e" />
-            </g>
+                {/* Decorative Antique Cartographic Sea Serpent Ornament in corner open water */}
+                <g transform="translate(88, 632) scale(0.85)" opacity="0.58" style={{ pointerEvents: 'none' }}>
+                  <path
+                    d="M 0 12 Q 12 -4 24 10 T 48 8 T 70 12 Q 78 6 84 12"
+                    fill="none"
+                    stroke="#c4b5fd"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M 4 8 L 8 2 L 12 8 M 28 7 L 32 1 L 36 7 M 52 8 L 56 2 L 60 8"
+                    fill="none"
+                    stroke="#fde047"
+                    strokeWidth="1.6"
+                  />
+                  <circle cx="2" cy="10" r="2.2" fill="#f43f5e" />
+                </g>
 
-            {/* Subtle nautical lat/lon grid */}
-            {[128, 256, 384, 512].map((y) => (
-              <line
-                key={`lat-${y}`}
-                x1="0"
-                y1={y}
-                x2={CAMPAIGN_CONFIG.mapWidth}
-                y2={y}
-                stroke="rgba(255, 255, 255, 0.14)"
-                strokeDasharray="4 6"
-              />
-            ))}
-            {[200, 400, 600, 800].map((x) => (
-              <line
-                key={`lon-${x}`}
-                x1={x}
-                y1="0"
-                x2={x}
-                y2={CAMPAIGN_CONFIG.mapHeight}
-                stroke="rgba(255, 255, 255, 0.14)"
-                strokeDasharray="4 6"
-              />
-            ))}
+                {/* Subtle nautical lat/lon grid */}
+                {[140, 280, 420, 560].map((y) => (
+                  <line
+                    key={`lat-${y}`}
+                    x1="0"
+                    y1={y}
+                    x2={CAMPAIGN_CONFIG.mapWidth}
+                    y2={y}
+                    stroke="rgba(255, 255, 255, 0.14)"
+                    strokeDasharray="4 6"
+                  />
+                ))}
+                {[200, 400, 600, 800].map((x) => (
+                  <line
+                    key={`lon-${x}`}
+                    x1={x}
+                    y1="0"
+                    x2={x}
+                    y2={CAMPAIGN_CONFIG.mapHeight}
+                    stroke="rgba(255, 255, 255, 0.14)"
+                    strokeDasharray="4 6"
+                  />
+                ))}
+              </>
+            )}
 
             {/* HYDROGRAPHY LAYER (Toggleable: Shallow Waters, Reefs, Deep Channels) */}
             {showHydroLayer && (
@@ -562,84 +591,87 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
               </g>
             )}
 
-            {/* Coastline Landmass Polygons with layered coastal surf, sand rim, mountains & rivers! */}
-            {campaign.landPolygons.map((poly) => {
-              const pts = poly.points.map((pt) => pt.join(',')).join(' ');
-              return (
-                <g key={poly.id}>
-                  {/* Outer shallow coastal surf halo */}
-                  <polygon
-                    points={pts}
-                    fill="none"
-                    stroke="rgba(186, 230, 253, 0.42)"
-                    strokeWidth="11"
-                    strokeLinejoin="round"
-                  />
-                  {/* Sandy coastal beach rim */}
-                  <polygon
-                    points={pts}
-                    fill="none"
-                    stroke="#d9c38e"
-                    strokeWidth="5"
-                    strokeLinejoin="round"
-                  />
-                  {/* Lush antique-atlas highland terrain */}
-                  <polygon
-                    points={pts}
-                    fill="url(#landFill)"
-                    stroke="#24301b"
-                    strokeWidth="2.2"
-                    strokeLinejoin="round"
-                  />
-                  {renderLandRelief(poly)}
-                </g>
-              );
-            })}
+            {/* Coastline Landmass Polygons & Place Labels (only for custom vector maps without illustrated chart image) */}
+            {!hasChartImage &&
+              campaign.landPolygons.map((poly) => {
+                const pts = poly.points.map((pt) => pt.join(',')).join(' ');
+                return (
+                  <g key={poly.id}>
+                    {/* Outer shallow coastal surf halo */}
+                    <polygon
+                      points={pts}
+                      fill="none"
+                      stroke="rgba(186, 230, 253, 0.42)"
+                      strokeWidth="11"
+                      strokeLinejoin="round"
+                    />
+                    {/* Sandy coastal beach rim */}
+                    <polygon
+                      points={pts}
+                      fill="none"
+                      stroke="#d9c38e"
+                      strokeWidth="5"
+                      strokeLinejoin="round"
+                    />
+                    {/* Lush antique-atlas highland terrain */}
+                    <polygon
+                      points={pts}
+                      fill="url(#landFill)"
+                      stroke="#24301b"
+                      strokeWidth="2.2"
+                      strokeLinejoin="round"
+                    />
+                    {renderLandRelief(poly)}
+                  </g>
+                );
+              })}
 
             {/* Circular Islands (if any in scenario/editor) */}
-            {campaign.islands.map((isl) => (
-              <g key={isl.id}>
-                <circle
-                  cx={isl.x}
-                  cy={isl.y}
-                  r={isl.radius}
-                  fill="url(#landFill)"
-                  stroke="#6b542c"
-                  strokeWidth="2.5"
-                />
-                <text
-                  x={isl.x}
-                  y={isl.y + 4}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontWeight="800"
-                  fill="#3b2c12"
-                >
-                  {isl.name}
-                </text>
-              </g>
-            ))}
+            {!hasChartImage &&
+              campaign.islands.map((isl) => (
+                <g key={isl.id}>
+                  <circle
+                    cx={isl.x}
+                    cy={isl.y}
+                    r={isl.radius}
+                    fill="url(#landFill)"
+                    stroke="#6b542c"
+                    strokeWidth="2.5"
+                  />
+                  <text
+                    x={isl.x}
+                    y={isl.y + 4}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontWeight="800"
+                    fill="#3b2c12"
+                  >
+                    {isl.name}
+                  </text>
+                </g>
+              ))}
 
-            {/* Geographic Place Labels (Classic Engraved Serif Cartographic Style) */}
-            {campaign.mapLabels.map((lb) => (
-              <text
-                key={lb.id}
-                x={lb.x}
-                y={lb.y}
-                textAnchor="middle"
-                fontSize={lb.kind === 'land' ? '16' : '11.5'}
-                fontWeight="900"
-                fontFamily="Georgia, 'Noto Serif TC', serif"
-                fill={lb.kind === 'land' ? '#fef9e7' : 'rgba(224, 242, 254, 0.92)'}
-                stroke={lb.kind === 'land' ? '#24301b' : 'rgba(15, 23, 42, 0.5)'}
-                strokeWidth={lb.kind === 'land' ? '3.2' : '2'}
-                paintOrder="stroke"
-                letterSpacing="0.08em"
-                style={{ pointerEvents: 'none' }}
-              >
-                {lb.text}
-              </text>
-            ))}
+            {/* Geographic Place Labels (only for custom vector maps) */}
+            {!hasChartImage &&
+              campaign.mapLabels.map((lb) => (
+                <text
+                  key={lb.id}
+                  x={lb.x}
+                  y={lb.y}
+                  textAnchor="middle"
+                  fontSize={lb.kind === 'land' ? '16' : '11.5'}
+                  fontWeight="900"
+                  fontFamily="Georgia, 'Noto Serif TC', serif"
+                  fill={lb.kind === 'land' ? '#fef9e7' : 'rgba(224, 242, 254, 0.92)'}
+                  stroke={lb.kind === 'land' ? '#24301b' : 'rgba(15, 23, 42, 0.5)'}
+                  strokeWidth={lb.kind === 'land' ? '3.2' : '2'}
+                  paintOrder="stroke"
+                  letterSpacing="0.08em"
+                  style={{ pointerEvents: 'none' }}
+                >
+                  {lb.text}
+                </text>
+              ))}
 
             {/* Architectural Coastal Town Ports ('港') & Walled Stone Fortresses ('堡') */}
             {campaign.ports.map((port) => {
@@ -670,56 +702,93 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
                     }
                   }}
                 >
-                  {port.isFort ? (
-                    /* Walled Stone Bastion Fortress with 4 corner towers (inspired by classic map forts) */
+                  {hasChartImage ? (
+                    /* Clean interactive hotspot ring aligned over the printed chart's port/fort symbol */
                     <g>
-                      <rect x="-17" y="-14" width="34" height="28" rx="3" fill="#e2d5b8" stroke="#1e293b" strokeWidth="2" />
-                      {/* 4 Corner Bastion Turrets */}
-                      <rect x="-20" y="-17" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
-                      <rect x="12" y="-17" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
-                      <rect x="-20" y="9" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
-                      <rect x="12" y="9" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
-                      {/* Inner Keep & Faction Flag */}
-                      <rect x="-10" y="-8" width="20" height="16" fill={color} opacity="0.22" stroke={color} strokeWidth="1.6" />
-                      <text x="0" y="4.5" textAnchor="middle" fontSize="11.5" fontWeight="900" fill={color}>
-                        堡
+                      <circle
+                        r={port.isFort ? 22 : 17}
+                        fill={
+                          port.team === 'player'
+                            ? 'rgba(29, 78, 216, 0.14)'
+                            : port.team === 'enemy'
+                              ? 'rgba(185, 28, 28, 0.14)'
+                              : 'rgba(71, 85, 105, 0.12)'
+                        }
+                        stroke={color}
+                        strokeWidth={port.isFort ? 2.6 : 2}
+                        strokeDasharray={port.isFort ? '5 3' : undefined}
+                      />
+                      {hasRepairing && (
+                        <text x="16" y="-10" fontSize="12">
+                          🔧
+                        </text>
+                      )}
+                      <rect
+                        x="-24"
+                        y="17"
+                        width="48"
+                        height="13"
+                        rx="4"
+                        fill="rgba(255,251,235,0.92)"
+                        stroke={color}
+                        strokeWidth="0.9"
+                      />
+                      <text x="0" y="26.5" textAnchor="middle" fontSize="8.8" fontWeight="900" fill={color}>
+                        補{Math.round(port.supply)}%
                       </text>
                     </g>
                   ) : (
-                    /* Miniature Coastal Harbor Town Blocks (inspired by classic map town clusters) */
-                    <g>
-                      <rect x="-16" y="-12" width="32" height="24" rx="5" fill="#f5e6c4" stroke={color} strokeWidth="2.4" />
-                      <rect x="-11" y="-8" width="7" height="6" fill="#c2410c" stroke="#1e293b" strokeWidth="0.8" />
-                      <rect x="4" y="-8" width="7" height="6" fill="#b45309" stroke="#1e293b" strokeWidth="0.8" />
-                      <rect x="-11" y="2" width="6" height="6" fill="#64748b" stroke="#1e293b" strokeWidth="0.8" />
-                      <rect x="5" y="2" width="6" height="6" fill="#c2410c" stroke="#1e293b" strokeWidth="0.8" />
-                      <circle r="7.5" fill="#fef3c7" stroke={color} strokeWidth="1.4" />
-                      <text x="0" y="3.8" textAnchor="middle" fontSize="10" fontWeight="900" fill={color}>
-                        港
+                    <>
+                      {port.isFort ? (
+                        /* Walled Stone Bastion Fortress with 4 corner towers */
+                        <g>
+                          <rect x="-17" y="-14" width="34" height="28" rx="3" fill="#e2d5b8" stroke="#1e293b" strokeWidth="2" />
+                          <rect x="-20" y="-17" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                          <rect x="12" y="-17" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                          <rect x="-20" y="9" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                          <rect x="12" y="9" width="8" height="8" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
+                          <rect x="-10" y="-8" width="20" height="16" fill={color} opacity="0.22" stroke={color} strokeWidth="1.6" />
+                          <text x="0" y="4.5" textAnchor="middle" fontSize="11.5" fontWeight="900" fill={color}>
+                            堡
+                          </text>
+                        </g>
+                      ) : (
+                        /* Miniature Coastal Harbor Town Blocks */
+                        <g>
+                          <rect x="-16" y="-12" width="32" height="24" rx="5" fill="#f5e6c4" stroke={color} strokeWidth="2.4" />
+                          <rect x="-11" y="-8" width="7" height="6" fill="#c2410c" stroke="#1e293b" strokeWidth="0.8" />
+                          <rect x="4" y="-8" width="7" height="6" fill="#b45309" stroke="#1e293b" strokeWidth="0.8" />
+                          <rect x="-11" y="2" width="6" height="6" fill="#64748b" stroke="#1e293b" strokeWidth="0.8" />
+                          <rect x="5" y="2" width="6" height="6" fill="#c2410c" stroke="#1e293b" strokeWidth="0.8" />
+                          <circle r="7.5" fill="#fef3c7" stroke={color} strokeWidth="1.4" />
+                          <text x="0" y="3.8" textAnchor="middle" fontSize="10" fontWeight="900" fill={color}>
+                            港
+                          </text>
+                        </g>
+                      )}
+
+                      {hasRepairing && (
+                        <text x="16" y="-8" fontSize="11">
+                          🔧
+                        </text>
+                      )}
+
+                      {/* Port name pill */}
+                      <rect
+                        x="-48"
+                        y="16"
+                        width="96"
+                        height="14"
+                        rx="4"
+                        fill="rgba(255,251,235,0.9)"
+                        stroke={color}
+                        strokeWidth="0.8"
+                      />
+                      <text x="0" y="26" textAnchor="middle" fontSize="9.5" fontWeight="800" fill={color}>
+                        {port.name.split(' ')[0]} · 補{Math.round(port.supply)}%
                       </text>
-                    </g>
+                    </>
                   )}
-
-                  {hasRepairing && (
-                    <text x="16" y="-8" fontSize="11">
-                      🔧
-                    </text>
-                  )}
-
-                  {/* Port name pill */}
-                  <rect
-                    x="-48"
-                    y="16"
-                    width="96"
-                    height="14"
-                    rx="4"
-                    fill="rgba(255,251,235,0.9)"
-                    stroke={color}
-                    strokeWidth="0.8"
-                  />
-                  <text x="0" y="26" textAnchor="middle" fontSize="9.5" fontWeight="800" fill={color}>
-                    {port.name.split(' ')[0]} · 補{Math.round(port.supply)}%
-                  </text>
 
                   {/* Siege Capture Progress Bar (when under attack) */}
                   {capProg > 0 && (
@@ -777,46 +846,61 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
             {/* Fleet Tokens */}
             {campaign.fleets.map(renderFleetToken)}
 
-            {/* Top-Right Wind Compass Rose (Fig 4-9) */}
-            <g transform="translate(932, 62)">
-              <circle r="38" fill="rgba(245, 230, 196, 0.9)" stroke="#6b542c" strokeWidth="2" />
-              <text x="0" y="-24" textAnchor="middle" fontSize="10" fontWeight="800" fill="#78350f">
-                N
-              </text>
-              <g transform={`rotate(${campaign.windDirDeg})`}>
-                <line x1="0" y1="19" x2="0" y2="-19" stroke="#0284c7" strokeWidth="3" />
-                <polygon points="0,-24 -5.5,-13 5.5,-13" fill="#0284c7" />
+            {/* Top-Right Dynamic Wind Compass Overlay */}
+            {hasChartImage ? (
+              <g transform="translate(918, 108)" style={{ pointerEvents: 'none' }}>
+                <g transform={`rotate(${campaign.windDirDeg})`}>
+                  <line x1="0" y1="18" x2="0" y2="-18" stroke="#0284c7" strokeWidth="3.2" strokeLinecap="round" />
+                  <polygon points="0,-24 -5.5,-13 5.5,-13" fill="#0284c7" />
+                </g>
+                <rect x="-28" y="34" width="56" height="14" rx="4" fill="rgba(255, 251, 235, 0.92)" stroke="#785c34" strokeWidth="1" />
+                <text x="0" y="44" textAnchor="middle" fontSize="9" fontWeight="900" fill="#451a03">
+                  風 {campaign.windSpeedKnots}kt
+                </text>
               </g>
-              <text x="0" y="32" textAnchor="middle" fontSize="8.5" fontWeight="800" fill="#573d1d">
-                風 {campaign.windSpeedKnots}kt
-              </text>
-            </g>
+            ) : (
+              <>
+                <g transform="translate(932, 62)">
+                  <circle r="38" fill="rgba(245, 230, 196, 0.9)" stroke="#6b542c" strokeWidth="2" />
+                  <text x="0" y="-24" textAnchor="middle" fontSize="10" fontWeight="800" fill="#78350f">
+                    N
+                  </text>
+                  <g transform={`rotate(${campaign.windDirDeg})`}>
+                    <line x1="0" y1="19" x2="0" y2="-19" stroke="#0284c7" strokeWidth="3" />
+                    <polygon points="0,-24 -5.5,-13 5.5,-13" fill="#0284c7" />
+                  </g>
+                  <text x="0" y="32" textAnchor="middle" fontSize="8.5" fontWeight="800" fill="#573d1d">
+                    風 {campaign.windSpeedKnots}kt
+                  </text>
+                </g>
 
-            {/* Bottom-Right Map Legend (Fig 4-8) */}
-            <g transform="translate(748, 560)">
-              <rect
-                x="0"
-                y="0"
-                width="242"
-                height="70"
-                rx="8"
-                fill="rgba(255, 251, 235, 0.9)"
-                stroke="#785c34"
-                strokeWidth="1.5"
-              />
-              <text x="10" y="16" fontSize="9.5" fontWeight="900" fill="#451a03">
-                圖例：藍=我方港 · 紅=敵港(點選可攻港) · 灰=中立
-              </text>
-              <text x="10" y="33" fontSize="9.5" fontWeight="800" fill="#0c4a6e">
-                淺藍=淺灘(4-7m) · ⚓=暗礁(&lt;4m擱淺) · 虛線=深水
-              </text>
-              <text x="10" y="50" fontSize="9.5" fontWeight="800" fill="#78350f">
-                堡=要塞港(砲台強/4泊位) · 👑=旗艦 · 商=補給船
-              </text>
-              <text x="10" y="64" fontSize="8.5" fontWeight="700" fill="#64748b">
-                吃水：小型3m / 中型5m / 大型7m（大型艦勿入淺水）
-              </text>
-            </g>
+                {/* Bottom-Right Map Legend (for custom vector maps) */}
+                <g transform="translate(748, 626)">
+                  <rect
+                    x="0"
+                    y="0"
+                    width="242"
+                    height="70"
+                    rx="8"
+                    fill="rgba(255, 251, 235, 0.9)"
+                    stroke="#785c34"
+                    strokeWidth="1.5"
+                  />
+                  <text x="10" y="16" fontSize="9.5" fontWeight="900" fill="#451a03">
+                    圖例：藍=我方港 · 紅=敵港(點選可攻港) · 灰=中立
+                  </text>
+                  <text x="10" y="33" fontSize="9.5" fontWeight="800" fill="#0c4a6e">
+                    淺藍=淺灘(4-7m) · ⚓=暗礁(&lt;4m擱淺) · 虛線=深水
+                  </text>
+                  <text x="10" y="50" fontSize="9.5" fontWeight="800" fill="#78350f">
+                    堡=要塞港(砲台強/4泊位) · 👑=旗艦 · 商=補給船
+                  </text>
+                  <text x="10" y="64" fontSize="8.5" fontWeight="700" fill="#64748b">
+                    吃水：小型3m / 中型5m / 大型7m（大型艦勿入淺水）
+                  </text>
+                </g>
+              </>
+            )}
           </svg>
 
           {/* BOTTOM ALERT BAR (Chapter 21.5 Fig 9) */}

@@ -8,7 +8,7 @@ import { AdmiralId } from './admirals';
 export const CAMPAIGN_CONFIG = {
   stateVersion: 1,
   mapWidth: 1000,
-  mapHeight: 640,
+  mapHeight: 706,
   /** Encounter trigger radius as fraction of mapWidth (6%) */
   encounterRadiusRatio: 0.06,
   /** Retreat travel distance as fraction of mapWidth (15%) */
@@ -198,6 +198,7 @@ export interface CampaignState {
   version: number;
   scenarioId: string;
   scenarioName: string;
+  mapImage?: string;
   admiralId: AdmiralId;
   difficulty: Difficulty;
   seaState: SeaStateId;
