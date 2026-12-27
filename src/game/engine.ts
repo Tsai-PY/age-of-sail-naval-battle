@@ -149,7 +149,8 @@ export class NavalBattleEngine {
   // Game state
   private phase: GamePhase = 'menu';
   private ammo: AmmoType = 'round';
-  private cameraMode: CameraMode = 'follow';
+  private cameraMode: CameraMode = 'tactical';
+  private tacticalZoom = 1.0;
   private elapsedSeconds = 0;
   private simTime = 0;
   private playerShotsFired = 0;
@@ -384,6 +385,7 @@ export class NavalBattleEngine {
     this.spawnFleets();
 
     this.phase = 'playing';
+    this.cameraMode = 'tactical';
     this.activeBattleContext = null;
     this.clearTacticalShoals();
     this.tacticalTimeScale = 1;
@@ -527,6 +529,7 @@ export class NavalBattleEngine {
     this.syncAimingArcVisibility();
 
     this.phase = 'playing';
+    this.cameraMode = 'tactical';
     this.tacticalTimeScale = 1;
     this.wingmanOrder = 'engage';
     this.elapsedSeconds = 0;
@@ -1894,9 +1897,11 @@ export class NavalBattleEngine {
   private updateCamera(dt: number) {
     const focus = this.activePlayer;
     if (!focus) return;
-    const targetPos = new THREE.Vector3(focus.x, focus.smoothY + 3.5, focus.z);
 
-    if (this.cameraMode === 'tactical') {
+    // Menu showcase uses gentle scenic orbit; active battle locks to rock-steady God-eye tactical view!
+    const effectiveMode: CameraMode = this.phase === 'menu' ? 'follow' : this.cameraMode;
+
+    if (effectiveMode === 'tactical') {
       const living = this.allShips.filter((s) => !s.sinking);
       const pool = living.length > 0 ? living : this.allShips;
       let sumX = 0;
@@ -1907,42 +1912,38 @@ export class NavalBattleEngine {
       }
       const midX = sumX / pool.length;
       const midZ = sumZ / pool.length;
-      let maxSpread = 40;
+      let maxSpread = 52;
       for (const s of pool) {
         maxSpread = Math.max(maxSpread, Math.hypot(s.x - midX, s.z - midZ) * 2);
       }
-      const height = THREE.MathUtils.clamp(maxSpread * 0.72 + 52, 70, 225);
-      const desired = new THREE.Vector3(midX, height, midZ + height * 0.42);
-      this.camera.position.lerp(desired, Math.min(1, dt * 4));
-      this.camera.lookAt(midX, 2, midZ);
-    } else if (this.cameraMode === 'deck') {
+      // Rock-steady fixed North-Up God's-Eye view: zero rotation, zero wave bobbing, zero shake!
+      const height = THREE.MathUtils.clamp((maxSpread * 0.68 + 64) * this.tacticalZoom, 72, 240);
+      const desired = new THREE.Vector3(midX, height, midZ + height * 0.32);
+      this.camera.position.lerp(desired, Math.min(1, dt * 3.5));
+      this.camera.lookAt(midX, 0, midZ);
+    } else if (effectiveMode === 'deck') {
       const distBack = 14 * focus.spec.scale;
       const backX = focus.x - Math.sin(focus.heading) * distBack;
       const backZ = focus.z + Math.cos(focus.heading) * distBack;
-      const desired = new THREE.Vector3(backX, focus.smoothY + 8.5 * focus.spec.scale, backZ);
+      const desired = new THREE.Vector3(backX, 9.5 * focus.spec.scale, backZ);
       this.camera.position.lerp(desired, Math.min(1, dt * 6));
       const lookX = focus.x + Math.sin(focus.heading) * 38;
       const lookZ = focus.z - Math.cos(focus.heading) * 38;
-      this.camera.lookAt(lookX, focus.smoothY + 4, lookZ);
+      this.camera.lookAt(lookX, 3.5, lookZ);
     } else {
-      const yaw = focus.heading + this.orbitYaw;
+      const targetPos = new THREE.Vector3(focus.x, 3.2, focus.z);
+      const yaw = this.phase === 'menu' ? focus.heading + this.orbitYaw : this.orbitYaw;
       const scaledDist = this.orbitDist * (0.85 + focus.spec.scale * 0.15);
       const horiz = Math.cos(this.orbitPitch) * scaledDist;
       const desired = new THREE.Vector3(
         focus.x - Math.sin(yaw) * horiz,
-        Math.max(4, focus.smoothY + Math.sin(this.orbitPitch) * scaledDist + 4),
+        Math.max(6, Math.sin(this.orbitPitch) * scaledDist + 4),
         focus.z + Math.cos(yaw) * horiz
       );
-      this.camera.position.lerp(desired, Math.min(1, dt * 6));
+      this.camera.position.lerp(desired, Math.min(1, dt * 5));
       this.camera.lookAt(targetPos);
     }
-
-    if (this.cameraShake > 0.01) {
-      this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
-      this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.8;
-      this.camera.position.z += (Math.random() - 0.5) * this.cameraShake;
-      this.cameraShake = Math.max(0, this.cameraShake - dt * 3.8);
-    }
+    this.cameraShake = 0;
   }
 
   private handleInput(dt: number) {
@@ -2199,7 +2200,11 @@ export class NavalBattleEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    this.orbitDist = THREE.MathUtils.clamp(this.orbitDist + e.deltaY * 0.04, 24, 130);
+    if (this.cameraMode === 'tactical') {
+      this.tacticalZoom = THREE.MathUtils.clamp(this.tacticalZoom + e.deltaY * 0.0008, 0.65, 1.55);
+    } else {
+      this.orbitDist = THREE.MathUtils.clamp(this.orbitDist + e.deltaY * 0.04, 24, 130);
+    }
   };
 
   private onResize = () => {
