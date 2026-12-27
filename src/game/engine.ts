@@ -24,6 +24,13 @@ import { computeHullBuoyancy, evaluatePointOfSail, normalizeAngle, normalizeDeg 
 import { BROADSIDE_ARC_HALF_DEG, ShipColors, VoxelShip } from './voxelShip';
 import { EnemyCaptainAI, ShoalHazard } from './ai';
 import { NavalAudio } from './audio';
+import {
+  NetMatchConfig,
+  NetPacket,
+  NetRole,
+  NetShipSync,
+  NetVfxEvent,
+} from './multiplayer';
 
 interface Projectile {
   mesh: THREE.Object3D;
@@ -158,6 +165,15 @@ export class NavalBattleEngine {
   private capturedCount = 0;
   private tacticalTimeScale: 0 | 1 | 2 = 1;
   private wingmanOrder: WingmanOrder = 'engage';
+  private netRole: NetRole = 'offline';
+  private onNetSend: ((packet: NetPacket) => void) | null = null;
+  private activeGuestIndex = 0;
+  private remoteGuestRudder = 0;
+  private remoteGuestAmmo: AmmoType = 'round';
+  private netSyncTimer = 0;
+  private lastSentGuestRudder = 0;
+  private pendingVfx: NetVfxEvent[] = [];
+  private latestNetEvent: { text: string; tone: 'hit' | 'danger' | 'info' } | null = null;
   private activeBattleContext: BattleContext | null = null;
   private tacticalShoals: ShoalHazard[] = [];
   private shoalMeshes: THREE.Mesh[] = [];
@@ -256,7 +272,14 @@ export class NavalBattleEngine {
   }
 
   private get activePlayer(): VoxelShip {
+    if (this.netRole === 'guest') {
+      return this.enemyShips[this.activeGuestIndex] ?? this.enemyShips[0] ?? this.playerShips[0];
+    }
     return this.playerShips[this.activePlayerIndex] ?? this.playerShips[0];
+  }
+
+  private get activeGuestShip(): VoxelShip | undefined {
+    return this.enemyShips[this.activeGuestIndex] ?? this.enemyShips[0];
   }
 
   private get allShips(): VoxelShip[] {
@@ -353,9 +376,236 @@ export class NavalBattleEngine {
   }
 
   private syncAimingArcVisibility() {
-    this.playerShips.forEach((s, idx) => {
-      s.setShowAimingArcs(idx === this.activePlayerIndex && !s.sinking);
+    if (this.netRole === 'guest') {
+      this.playerShips.forEach((s) => s.setShowAimingArcs(false));
+      this.enemyShips.forEach((s, idx) => {
+        s.setShowAimingArcs(idx === this.activeGuestIndex && !s.sinking);
+      });
+    } else {
+      this.enemyShips.forEach((s) => s.setShowAimingArcs(false));
+      this.playerShips.forEach((s, idx) => {
+        s.setShowAimingArcs(idx === this.activePlayerIndex && !s.sinking);
+      });
+    }
+  }
+
+  /**
+   * Online Versus (Host): Authoritative 3D match synced over WebRTC DataChannel
+   */
+  public startOnlineHostBattle(config: NetMatchConfig, sendFn: (packet: NetPacket) => void) {
+    this.audio.unlock();
+    this.netRole = 'host';
+    this.onNetSend = sendFn;
+    this.activeBattleContext = null;
+    this.clearTacticalShoals();
+
+    this.seaStateId = config.seaState;
+    this.fleetMode = config.fleetMode;
+    this.playerClass = config.hostClass;
+    this.enemyClass = config.guestClass;
+    this.windDirRad = Math.random() * Math.PI * 2;
+    this.currentDirRad =
+      this.windDirRad + (0.6 + Math.random() * 1.8) * (Math.random() < 0.5 ? 1 : -1);
+
+    const preset = SEA_STATE_PRESETS[this.seaStateId];
+    this.windSpeedKnots = preset.windSpeedKnots;
+    this.currentSpeedKnots = preset.currentSpeedKnots;
+    this.applySeaPresetVisuals();
+
+    this.clearDynamicEntities();
+    this.spawnFleets();
+    this.activeGuestIndex = 0;
+    this.remoteGuestRudder = 0;
+    this.remoteGuestAmmo = 'round';
+    this.pendingVfx = [];
+    this.latestNetEvent = null;
+
+    this.phase = 'playing';
+    this.cameraMode = 'tactical';
+    this.tacticalTimeScale = 1;
+    this.elapsedSeconds = 0;
+    this.playerShotsFired = 0;
+    this.playerHits = 0;
+    this.capturedCount = 0;
+    this.clearBoarding();
+    this.events = [];
+
+    sendFn({
+      kind: 'match_start',
+      config,
+      windDirRad: this.windDirRad,
+      currentDirRad: this.currentDirRad,
     });
+
+    this.pushEvent('🌐 線上對戰開始！你指揮藍金皇家艦隊，對手（iPad/遠端）指揮紅黑海盜艦隊！', 'info');
+    this.emitHud();
+  }
+
+  /**
+   * Online Versus (Guest): Renders live 3D battle & sends iPad/Desktop inputs to Host
+   */
+  public startOnlineGuestBattle(
+    config: NetMatchConfig,
+    windDirRad: number,
+    currentDirRad: number,
+    sendFn: (packet: NetPacket) => void
+  ) {
+    this.audio.unlock();
+    this.netRole = 'guest';
+    this.onNetSend = sendFn;
+    this.activeBattleContext = null;
+    this.clearTacticalShoals();
+
+    this.seaStateId = config.seaState;
+    this.fleetMode = config.fleetMode;
+    this.playerClass = config.hostClass;
+    this.enemyClass = config.guestClass;
+    this.windDirRad = windDirRad;
+    this.currentDirRad = currentDirRad;
+
+    const preset = SEA_STATE_PRESETS[this.seaStateId];
+    this.windSpeedKnots = preset.windSpeedKnots;
+    this.currentSpeedKnots = preset.currentSpeedKnots;
+    this.applySeaPresetVisuals();
+
+    this.clearDynamicEntities();
+    this.spawnFleets();
+    this.activeGuestIndex = 0;
+    this.lastSentGuestRudder = 0;
+    this.syncAimingArcVisibility();
+
+    this.phase = 'playing';
+    this.cameraMode = 'tactical';
+    this.tacticalTimeScale = 1;
+    this.elapsedSeconds = 0;
+    this.playerShotsFired = 0;
+    this.playerHits = 0;
+    this.capturedCount = 0;
+    this.clearBoarding();
+    this.events = [];
+
+    this.pushEvent('🌐 已加入線上對戰！你指揮紅黑海盜艦隊，瞄準粉紅射界擊沉房主艦隊！', 'info');
+    this.emitHud();
+  }
+
+  public setOfflineMode() {
+    this.netRole = 'offline';
+    this.onNetSend = null;
+    this.syncAimingArcVisibility();
+  }
+
+  public receiveNetPacket(packet: NetPacket) {
+    if (packet.kind === 'guest_input' && this.netRole === 'host') {
+      const gShip = this.activeGuestShip;
+      this.remoteGuestRudder = packet.rudderTarget;
+      if (packet.ammo) this.remoteGuestAmmo = packet.ammo;
+      if (typeof packet.switchShipIndex === 'number') {
+        const cand = this.enemyShips[packet.switchShipIndex];
+        if (cand && !cand.sinking) this.activeGuestIndex = packet.switchShipIndex;
+      } else if (packet.switchShipNext && this.enemyShips.length > 1) {
+        const nextIdx = (this.activeGuestIndex + 1) % this.enemyShips.length;
+        if (!this.enemyShips[nextIdx]?.sinking) this.activeGuestIndex = nextIdx;
+      }
+      if (gShip && !gShip.sinking) {
+        if (typeof packet.sailLevel === 'number') {
+          gShip.sailLevel = THREE.MathUtils.clamp(packet.sailLevel, 0, 1);
+        } else if (typeof packet.sailStepDelta === 'number') {
+          const steps = [0, 0.33, 0.66, 1.0];
+          let bestIdx = 0;
+          let bestD = 99;
+          steps.forEach((v, i) => {
+            if (Math.abs(v - gShip.sailLevel) < bestD) {
+              bestD = Math.abs(v - gShip.sailLevel);
+              bestIdx = i;
+            }
+          });
+          gShip.sailLevel = steps[Math.max(0, Math.min(3, bestIdx + packet.sailStepDelta))];
+        }
+        if (packet.fireSide) {
+          let chosen: 'port' | 'starboard' | null = null;
+          if (packet.fireSide === 'auto') {
+            if (gShip.portInRange && gShip.portReloadTimer <= 0) chosen = 'port';
+            else if (gShip.starboardInRange && gShip.starboardReloadTimer <= 0) chosen = 'starboard';
+            else if (gShip.portReloadTimer <= 0) chosen = 'port';
+            else if (gShip.starboardReloadTimer <= 0) chosen = 'starboard';
+          } else {
+            if (packet.fireSide === 'port' && gShip.portReloadTimer <= 0) chosen = 'port';
+            if (packet.fireSide === 'starboard' && gShip.starboardReloadTimer <= 0) chosen = 'starboard';
+          }
+          if (chosen) {
+            const target = this.findBestBroadsideTarget(gShip, chosen);
+            this.queueBroadside(gShip, target, chosen, this.remoteGuestAmmo);
+          }
+        }
+      }
+      return;
+    }
+
+    if (packet.kind === 'state' && this.netRole === 'guest') {
+      this.simTime = packet.simTime;
+      this.elapsedSeconds = packet.elapsedSeconds;
+      this.windDirRad = packet.windDirRad;
+      this.windSpeedKnots = packet.windSpeedKnots;
+      this.currentDirRad = packet.currentDirRad;
+      this.currentSpeedKnots = packet.currentSpeedKnots;
+
+      // Flip host victory/defeat to Guest's perspective
+      if (packet.phase === 'victory') this.phase = 'defeat';
+      else if (packet.phase === 'defeat') this.phase = 'victory';
+      else this.phase = packet.phase;
+
+      for (const sData of packet.ships) {
+        const ship = this.allShips.find((s) => s.uid === sData.uid);
+        if (!ship) continue;
+        // Smoothly snap/lerp position & heading from Host
+        ship.x += (sData.x - ship.x) * 0.55;
+        ship.z += (sData.z - ship.z) * 0.55;
+        ship.vx = sData.vx;
+        ship.vz = sData.vz;
+        ship.heading = sData.heading;
+        ship.waterSpeed = sData.waterSpeed;
+        ship.rudder = sData.rudder;
+        ship.sailLevel = sData.sailLevel;
+        ship.hullHp = sData.hullHp;
+        ship.sailHp = sData.sailHp;
+        ship.crew = sData.crew;
+        ship.flooding = sData.flooding;
+        ship.portReloadTimer = sData.portReloadTimer;
+        ship.starboardReloadTimer = sData.starboardReloadTimer;
+        ship.sinking = sData.sinking;
+        ship.sinkDepth = sData.sinkDepth;
+      }
+
+      // Replay VFX & audio synced from Host
+      for (const v of packet.vfx) {
+        const pos = new THREE.Vector3(v.x, v.y, v.z);
+        if (v.type === 'fire') {
+          this.spawnSmokeBurst(pos, new THREE.Vector3(v.dx ?? 1, v.dy ?? 1, v.dz ?? 0));
+          const camDist = this.camera.position.distanceTo(pos);
+          this.audio.playCannonFire(Math.max(0.15, 1 - camDist / 260));
+        } else if (v.type === 'splash') {
+          this.spawnWaterSplash(pos);
+        } else if (v.type === 'hit') {
+          const target = this.allShips.find((s) => s.uid === v.targetUid);
+          if (target) {
+            this.spawnImpactExplosion(
+              pos,
+              new THREE.Vector3(v.dx ?? 0, v.dy ?? -1, v.dz ?? 0),
+              target,
+              !!v.hitHull
+            );
+            const broken = target.applyBlockDamage(pos, v.hitHull ? 2 : 1);
+            this.spawnWoodDebris(broken);
+          }
+          const camDist = this.camera.position.distanceTo(pos);
+          this.audio.playWoodHit(Math.max(0.15, 1 - camDist / 260));
+        }
+      }
+
+      if (packet.eventText) {
+        this.pushEvent(packet.eventText, packet.eventTone ?? 'info');
+      }
+    }
   }
 
   public startBattle(
@@ -385,6 +635,8 @@ export class NavalBattleEngine {
     this.spawnFleets();
 
     this.phase = 'playing';
+    this.netRole = 'offline';
+    this.onNetSend = null;
     this.cameraMode = 'tactical';
     this.activeBattleContext = null;
     this.clearTacticalShoals();
@@ -610,6 +862,25 @@ export class NavalBattleEngine {
   }
 
   public switchPlayerShip(targetIndex?: number) {
+    if (this.netRole === 'guest') {
+      if (this.enemyShips.length <= 1) return;
+      const nextIdx =
+        typeof targetIndex === 'number'
+          ? targetIndex
+          : (this.activeGuestIndex + 1) % this.enemyShips.length;
+      if (nextIdx < 0 || nextIdx >= this.enemyShips.length) return;
+      if (this.enemyShips[nextIdx].sinking) return;
+      this.activeGuestIndex = nextIdx;
+      this.syncAimingArcVisibility();
+      this.onNetSend?.({
+        kind: 'guest_input',
+        rudderTarget: this.getLocalRudderInput(),
+        switchShipIndex: nextIdx,
+      });
+      this.emitHud();
+      return;
+    }
+
     if (this.playerShips.length <= 1) return;
 
     let nextIdx: number;
@@ -646,6 +917,13 @@ export class NavalBattleEngine {
 
   public setAmmo(ammo: AmmoType) {
     this.ammo = ammo;
+    if (this.netRole === 'guest') {
+      this.onNetSend?.({
+        kind: 'guest_input',
+        rudderTarget: this.getLocalRudderInput(),
+        ammo,
+      });
+    }
     this.emitHud();
   }
 
@@ -657,6 +935,13 @@ export class NavalBattleEngine {
   }
 
   public setSailLevel(level: number) {
+    if (this.netRole === 'guest') {
+      this.onNetSend?.({
+        kind: 'guest_input',
+        rudderTarget: this.getLocalRudderInput(),
+        sailLevel: THREE.MathUtils.clamp(level, 0, 1),
+      });
+    }
     const ship = this.activePlayer;
     if (ship && !ship.sinking) {
       ship.sailLevel = THREE.MathUtils.clamp(level, 0, 1);
@@ -1002,9 +1287,21 @@ export class NavalBattleEngine {
   }
 
   public firePlayerBroadside(side: 'port' | 'starboard' | 'auto') {
-    const ship = this.activePlayer;
-    if (this.phase !== 'playing' || !ship || ship.sinking) return;
+    if (this.phase !== 'playing') return;
     this.audio.unlock();
+
+    if (this.netRole === 'guest') {
+      this.onNetSend?.({
+        kind: 'guest_input',
+        rudderTarget: this.getLocalRudderInput(),
+        fireSide: side,
+        ammo: this.ammo,
+      });
+      return;
+    }
+
+    const ship = this.activePlayer;
+    if (!ship || ship.sinking) return;
 
     let chosen: 'port' | 'starboard' | null = null;
     if (side === 'auto') {
@@ -1206,6 +1503,17 @@ export class NavalBattleEngine {
     if (ship.team === 'player') this.playerShotsFired++;
 
     this.spawnSmokeBurst(origin, new THREE.Vector3(aimX * 4, 1.4, aimZ * 4));
+    if (this.netRole === 'host') {
+      this.pendingVfx.push({
+        type: 'fire',
+        x: origin.x,
+        y: origin.y,
+        z: origin.z,
+        dx: aimX * 4,
+        dy: 1.4,
+        dz: aimZ * 4,
+      });
+    }
     const camDist = this.camera.position.distanceTo(origin);
     this.audio.playCannonFire(Math.max(0.15, 1 - camDist / 260));
   }
@@ -1810,6 +2118,19 @@ export class NavalBattleEngine {
           const camDist = this.camera.position.distanceTo(p.pos);
           this.audio.playWoodHit(Math.max(0.15, 1 - camDist / 260));
           this.spawnImpactExplosion(p.pos, p.vel, target, hitHull);
+          if (this.netRole === 'host') {
+            this.pendingVfx.push({
+              type: 'hit',
+              x: p.pos.x,
+              y: p.pos.y,
+              z: p.pos.z,
+              dx: p.vel.x,
+              dy: p.vel.y,
+              dz: p.vel.z,
+              targetUid: target.uid,
+              hitHull,
+            });
+          }
 
           if (p.ammo === 'round') {
             const dmg = (hitHull ? 6.0 : 2.8) * p.damageMult;
@@ -1846,6 +2167,9 @@ export class NavalBattleEngine {
       if (p.pos.y <= waterY || p.age > 6.5) {
         if (p.pos.y <= waterY) {
           this.spawnWaterSplash(new THREE.Vector3(p.pos.x, waterY, p.pos.z));
+          if (this.netRole === 'host') {
+            this.pendingVfx.push({ type: 'splash', x: p.pos.x, y: waterY, z: p.pos.z });
+          }
         }
         this.scene.remove(p.mesh);
         this.projectiles.splice(i, 1);
@@ -1946,19 +2270,50 @@ export class NavalBattleEngine {
     this.cameraShake = 0;
   }
 
-  private handleInput(dt: number) {
-    const ship = this.activePlayer;
-    if (this.phase !== 'playing' || !ship || ship.sinking) return;
-
+  private getLocalRudderInput(): number {
     let rudderTarget = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touchRudder < 0) rudderTarget -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touchRudder > 0) rudderTarget += 1;
+    return rudderTarget;
+  }
+
+  private handleInput(dt: number) {
+    if (this.phase !== 'playing') return;
+    const rudderTarget = this.getLocalRudderInput();
+
+    if (this.netRole === 'guest') {
+      if (rudderTarget !== this.lastSentGuestRudder) {
+        this.lastSentGuestRudder = rudderTarget;
+        this.onNetSend?.({ kind: 'guest_input', rudderTarget });
+      }
+      return;
+    }
+
+    const ship = this.activePlayer;
+    if (!ship || ship.sinking) return;
 
     if (rudderTarget !== 0) {
       ship.rudder = THREE.MathUtils.clamp(ship.rudder + rudderTarget * dt * 2.2, -1, 1);
     } else {
       ship.rudder *= Math.max(0, 1 - dt * 2.8);
       if (Math.abs(ship.rudder) < 0.02) ship.rudder = 0;
+    }
+
+    // Host also applies remote Guest rudder input smoothly to Guest's active ship!
+    if (this.netRole === 'host') {
+      const gShip = this.activeGuestShip;
+      if (gShip && !gShip.sinking) {
+        if (this.remoteGuestRudder !== 0) {
+          gShip.rudder = THREE.MathUtils.clamp(
+            gShip.rudder + this.remoteGuestRudder * dt * 2.2,
+            -1,
+            1
+          );
+        } else {
+          gShip.rudder *= Math.max(0, 1 - dt * 2.8);
+          if (Math.abs(gShip.rudder) < 0.02) gShip.rudder = 0;
+        }
+      }
     }
   }
 
@@ -2026,37 +2381,115 @@ export class NavalBattleEngine {
         }
       });
 
-      // All enemy ships piloted by enemy AI
-      for (const e of this.enemyShips) {
+      // All enemy ships piloted by enemy AI (except Guest's active human-controlled ship in Online Host mode!)
+      this.enemyShips.forEach((e, idx) => {
+        if (this.netRole === 'host' && idx === this.activeGuestIndex) return;
         this.runAiForShip(e, dt);
-      }
+      });
     } else if (this.phase !== 'playing') {
       this.orbitYaw += rawDt * 0.14;
       for (const s of all) s.sailLevel = 0.66;
     }
 
     if (dt > 0) {
-      // Staggered broadside cannon queue
-      for (let i = this.pendingShots.length - 1; i >= 0; i--) {
-        const s = this.pendingShots[i];
-        s.delay -= dt;
-        if (s.delay <= 0) {
-          this.fireSingleCannon(s.ship, s.target, s.side, s.ammo, s.cannonIndex);
-          this.pendingShots.splice(i, 1);
+      if (this.netRole === 'guest') {
+        // Guest smoothly integrates local motion + 4-point ocean buoyancy & particles at 60 FPS
+        for (const s of all) {
+          s.x += s.vx * dt;
+          s.z += s.vz * dt;
+          const windRes = evaluatePointOfSail(s.heading, this.windDirRad);
+          s.pointOfSail = windRes.pointOfSail;
+          s.windEfficiency = windRes.efficiency;
+          const beamWind = Math.abs(Math.sin(windRes.relativeWindRad));
+          const heel = windRes.heelSign * beamWind * s.sailLevel * (this.windSpeedKnots / 30) * 0.16;
+          const pose = computeHullBuoyancy(
+            s.x,
+            s.z,
+            s.heading,
+            this.simTime,
+            this.ocean.waves,
+            7.2 * s.spec.scale,
+            2.6 * s.spec.scale,
+            heel,
+            s.flooding / 100,
+            s.sinkDepth
+          );
+          const lerp = Math.min(1, dt * 6.5);
+          s.smoothY += (pose.y - s.smoothY) * lerp;
+          s.smoothPitch += (pose.pitch - s.smoothPitch) * lerp;
+          s.smoothRoll += (pose.roll - s.smoothRoll) * lerp;
+          const opps = this.getOpponents(s);
+          s.starboardInRange = opps.some((opp) => this.isTargetInSideArc(s, opp, 'starboard'));
+          s.portInRange = opps.some((opp) => this.isTargetInSideArc(s, opp, 'port'));
+          s.updateVisuals(dt, this.windDirRad, this.simTime);
         }
-      }
+        this.updateParticles(dt);
+      } else {
+        // Authoritative simulation (Offline & Online Host)
+        for (let i = this.pendingShots.length - 1; i >= 0; i--) {
+          const s = this.pendingShots[i];
+          s.delay -= dt;
+          if (s.delay <= 0) {
+            this.fireSingleCannon(s.ship, s.target, s.side, s.ammo, s.cannonIndex);
+            this.pendingShots.splice(i, 1);
+          }
+        }
 
-      for (const s of all) {
-        this.updateShipPhysics(s, all, dt);
-      }
+        for (const s of all) {
+          this.updateShipPhysics(s, all, dt);
+        }
 
-      this.updateProjectiles(dt);
-      this.updateParticles(dt);
+        this.updateProjectiles(dt);
+        this.updateParticles(dt);
+      }
 
       this.wakeTimer += dt;
       if (this.wakeTimer >= 0.16) {
         this.wakeTimer = 0;
         for (const s of all) this.spawnWake(s);
+      }
+
+      // Host broadcasts authoritative state at 20Hz over WebRTC
+      if (this.netRole === 'host' && this.onNetSend) {
+        this.netSyncTimer += rawDt;
+        if (this.netSyncTimer >= 0.05) {
+          this.netSyncTimer = 0;
+          const ships: NetShipSync[] = all.map((s) => ({
+            uid: s.uid,
+            team: s.team,
+            x: s.x,
+            z: s.z,
+            vx: s.vx,
+            vz: s.vz,
+            heading: s.heading,
+            waterSpeed: s.waterSpeed,
+            rudder: s.rudder,
+            sailLevel: s.sailLevel,
+            hullHp: s.hullHp,
+            sailHp: s.sailHp,
+            crew: s.crew,
+            flooding: s.flooding,
+            portReloadTimer: s.portReloadTimer,
+            starboardReloadTimer: s.starboardReloadTimer,
+            sinking: s.sinking,
+            sinkDepth: s.sinkDepth,
+          }));
+          this.onNetSend({
+            kind: 'state',
+            simTime: this.simTime,
+            elapsedSeconds: this.elapsedSeconds,
+            phase: this.phase,
+            windDirRad: this.windDirRad,
+            windSpeedKnots: this.windSpeedKnots,
+            currentDirRad: this.currentDirRad,
+            currentSpeedKnots: this.currentSpeedKnots,
+            ships,
+            vfx: this.pendingVfx.splice(0, this.pendingVfx.length),
+            eventText: this.latestNetEvent?.text,
+            eventTone: this.latestNetEvent?.tone,
+          });
+          this.latestNetEvent = null;
+        }
       }
     }
 
@@ -2113,20 +2546,25 @@ export class NavalBattleEngine {
         }
       : null;
 
+    const myShips = this.netRole === 'guest' ? this.enemyShips : this.playerShips;
+    const oppShips = this.netRole === 'guest' ? this.playerShips : this.enemyShips;
+    const myActiveIdx = this.netRole === 'guest' ? this.activeGuestIndex : this.activePlayerIndex;
+
     this.onHudUpdate({
       phase: this.phase,
       fleetMode: this.fleetMode,
       playerClass: this.playerClass,
       enemyClass: this.enemyClass,
-      activePlayerIndex: this.activePlayerIndex,
+      activePlayerIndex: myActiveIdx,
       player: active.getTelemetry(),
-      playerShips: this.playerShips.map((s) => s.getTelemetry()),
-      enemyShips: this.enemyShips.map((s) => s.getTelemetry()),
-      boardingCandidate: this.getBoardingCandidate(),
+      playerShips: myShips.map((s) => s.getTelemetry()),
+      enemyShips: oppShips.map((s) => s.getTelemetry()),
+      boardingCandidate: this.netRole === 'offline' ? this.getBoardingCandidate() : null,
       boarding: boardingState,
       capturedCount: this.capturedCount,
       tacticalTimeScale: this.tacticalTimeScale,
       wingmanOrder: this.wingmanOrder,
+      netRole: this.netRole,
       isCampaignBattle: this.activeBattleContext !== null,
       retreatAllowed: this.activeBattleContext?.retreatAllowed ?? false,
       minimapShips: this.allShips.map((s) => ({

@@ -253,6 +253,7 @@ export interface HudSnapshot {
   capturedCount: number;
   tacticalTimeScale: 0 | 1 | 2;
   wingmanOrder: WingmanOrder;
+  netRole: 'offline' | 'host' | 'guest';
   isCampaignBattle: boolean;
   retreatAllowed: boolean;
   minimapShips: MinimapShipDot[];

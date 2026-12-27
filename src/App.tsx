@@ -22,9 +22,17 @@ import {
   Volume2,
   VolumeX,
   Waves,
+  Wifi,
   Wind,
 } from 'lucide-react';
 import { NavalBattleEngine } from './game/engine';
+import {
+  NetConnectionStatus,
+  NetMatchConfig,
+  NetPacket,
+  NetRole,
+  OnlineMultiplayerManager,
+} from './game/multiplayer';
 import {
   Difficulty,
   FLEET_MODES,
@@ -58,6 +66,7 @@ import {
 import { StrategicMapView } from './components/StrategicMapView';
 import { BoardingDeckModal } from './components/BoardingDeckModal';
 import { ScenarioEditorModal } from './components/ScenarioEditorModal';
+import { OnlineLobbyModal } from './components/OnlineLobbyModal';
 
 function NauticalCompassRose({
   headingDeg,
@@ -183,6 +192,14 @@ export default function App() {
   const [selectedScenarioIdx, setSelectedScenarioIdx] = useState(0);
   const [selectedAdmiral, setSelectedAdmiral] = useState<AdmiralId>('blackbeard');
   const [showEditor, setShowEditor] = useState(false);
+  const [showOnlineLobby, setShowOnlineLobby] = useState(false);
+  const [netRole, setNetRole] = useState<NetRole>('offline');
+  const [netStatus, setNetStatus] = useState<NetConnectionStatus>('idle');
+  const [netRoomCode, setNetRoomCode] = useState('');
+  const [netError, setNetError] = useState('');
+  const [initialJoinCode, setInitialJoinCode] = useState<string | undefined>(undefined);
+  const netRef = useRef<OnlineMultiplayerManager | null>(null);
+  const lastOnlineConfigRef = useRef<NetMatchConfig | null>(null);
   const [muted, setMuted] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -225,10 +242,76 @@ export default function App() {
     };
   }, []);
 
+  // Initialize WebRTC P2P Online Multiplayer Manager & check ?join=XXXX deep link for iPad
+  useEffect(() => {
+    const mgr = new OnlineMultiplayerManager(
+      (st, code, err) => {
+        setNetStatus(st);
+        setNetRoomCode(code);
+        setNetRole(mgr.role);
+        setNetError(err ?? '');
+      },
+      (packet: NetPacket) => {
+        if (packet.kind === 'match_start') {
+          setShowOnlineLobby(false);
+          setShowSettings(false);
+          setAppMode('quick');
+          engineRef.current?.startOnlineGuestBattle(
+            packet.config,
+            packet.windDirRad,
+            packet.currentDirRad,
+            (out) => mgr.send(out)
+          );
+          return;
+        }
+        if (packet.kind === 'rematch_request' && mgr.role === 'host' && lastOnlineConfigRef.current) {
+          engineRef.current?.startOnlineHostBattle(lastOnlineConfigRef.current, (out) => mgr.send(out));
+          return;
+        }
+        engineRef.current?.receiveNetPacket(packet);
+      }
+    );
+    netRef.current = mgr;
+
+    // Auto-open & join if opened from an iPad invite link (?join=1234)
+    const params = new URLSearchParams(window.location.search);
+    const joinParam = params.get('join');
+    if (joinParam && /^\d{4,6}$/.test(joinParam)) {
+      setInitialJoinCode(joinParam);
+      setShowOnlineLobby(true);
+      mgr.joinRoom(joinParam);
+    }
+
+    return () => {
+      mgr.disconnect();
+      netRef.current = null;
+    };
+  }, []);
+
   const handleStart = () => {
     setShowSettings(false);
     setAppMode('quick');
+    if (hud?.netRole === 'host' && netRef.current?.isConnected() && lastOnlineConfigRef.current) {
+      engineRef.current?.startOnlineHostBattle(lastOnlineConfigRef.current, (out) =>
+        netRef.current?.send(out)
+      );
+      return;
+    }
+    if (hud?.netRole === 'guest' && netRef.current?.isConnected()) {
+      netRef.current.send({ kind: 'rematch_request' });
+      return;
+    }
     engineRef.current?.startBattle(seaState, difficulty, fleetMode, playerClass, enemyClass);
+  };
+
+  const handleStartOnlineHost = (cfg: NetMatchConfig) => {
+    const mgr = netRef.current;
+    if (!mgr || !mgr.isConnected()) return;
+    lastOnlineConfigRef.current = cfg;
+    setShowOnlineLobby(false);
+    setShowSettings(false);
+    setAppMode('quick');
+    engineRef.current?.startOnlineHostBattle(cfg, (out) => mgr.send(out));
   };
 
   const handleStartCampaign = (customScenario?: CampaignScenario) => {
@@ -464,7 +547,27 @@ export default function App() {
             {/* Compass & Quick Actions */}
             <div className="hud-top-right">
               <div className="top-actions">
-                {hud.phase === 'playing' && (
+                {hud.netRole !== 'offline' && (
+                  <div
+                    className="icon-btn"
+                    style={{
+                      padding: '0 10px',
+                      fontSize: 11,
+                      fontWeight: 800,
+                      color: netStatus === 'connected' ? '#86efac' : '#fca5a5',
+                      borderColor: netStatus === 'connected' ? 'rgba(74,222,128,0.55)' : 'rgba(248,113,113,0.6)',
+                      gap: 5,
+                    }}
+                  >
+                    <Wifi size={14} />
+                    <span>
+                      {netStatus === 'connected'
+                        ? `線上對戰(${hud.netRole === 'host' ? '房主' : 'iPad'}) #${netRoomCode}`
+                        : '連線中斷'}
+                    </span>
+                  </div>
+                )}
+                {hud.phase === 'playing' && hud.netRole === 'offline' && (
                   <>
                     <button
                       type="button"
@@ -799,6 +902,31 @@ export default function App() {
         />
       )}
 
+      {/* ONLINE VERSUS LOBBY MODAL (Desktop / iPad WebRTC P2P) */}
+      {showOnlineLobby && (
+        <OnlineLobbyModal
+          role={netRole}
+          status={netStatus}
+          roomCode={netRoomCode}
+          errorMsg={netError}
+          initialJoinCode={initialJoinCode}
+          defaultConfig={{
+            seaState,
+            fleetMode,
+            hostClass: playerClass,
+            guestClass: enemyClass,
+          }}
+          onHostRoom={() => netRef.current?.hostRoom()}
+          onJoinRoom={(code) => netRef.current?.joinRoom(code)}
+          onStartMatch={handleStartOnlineHost}
+          onDisconnect={() => {
+            netRef.current?.disconnect();
+            engineRef.current?.setOfflineMode();
+          }}
+          onClose={() => setShowOnlineLobby(false)}
+        />
+      )}
+
       {/* BOARDING VICTORY CHOICE MODAL (CAPTURE OR SCUTTLE) */}
       {hud?.boarding && hud.boarding.status === 'victory_choice' && (
         <div className="modal-backdrop">
@@ -841,6 +969,7 @@ export default function App() {
 
       {/* START / VICTORY / DEFEAT / SETTINGS MODAL (Horizontal Landscape Layout) */}
       {appMode !== 'campaign_map' &&
+        !showOnlineLobby &&
         (hud?.phase === 'menu' ||
           hud?.phase === 'victory' ||
           hud?.phase === 'defeat' ||
@@ -1087,8 +1216,18 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    className="nautical-btn active"
+                    style={{ minHeight: 52, padding: '0 14px', borderColor: 'rgba(56,189,248,0.7)' }}
+                    onClick={() => setShowOnlineLobby(true)}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Wifi size={16} color="#38bdf8" /> 線上雙人對戰 (iPad)
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     className="nautical-btn"
-                    style={{ minHeight: 52, padding: '0 16px' }}
+                    style={{ minHeight: 52, padding: '0 14px' }}
                     onClick={() => setShowEditor(true)}
                   >
                     <span>🗺️ 情境編輯器</span>

@@ -260,6 +260,9 @@ export class VoxelShip {
 
   public setShowAimingArcs(show: boolean) {
     this.showAimingArcs = show;
+    if (show && (!this.portArcMesh || !this.stbdArcMesh)) {
+      this.buildAimingArcs();
+    }
     if (this.portArcMesh) this.portArcMesh.visible = show;
     if (this.stbdArcMesh) this.stbdArcMesh.visible = show;
   }
