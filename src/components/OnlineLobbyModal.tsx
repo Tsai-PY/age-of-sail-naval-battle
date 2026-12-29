@@ -58,7 +58,15 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
   const isConnected = status === 'connected';
 
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onDisconnect();
+          onClose();
+        }
+      }}
+    >
       <div
         className="modal-card modal-card-wide"
         style={{ maxWidth: 860 }}
@@ -69,7 +77,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
         <div className="modal-header-row">
           <h2 className="modal-title" style={{ margin: 0, fontSize: 20 }}>
             <Wifi size={22} color="#38bdf8" />
-            線上雙人對戰（支援 iPad / iPhone / 電腦跨裝置即時連線）
+            線上雙人對戰（跨裝置即時連線）
           </h2>
           <button
             type="button"
@@ -80,10 +88,11 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
               onClose();
             }}
           >
-            <X size={18} />
+            <X size={20} />
           </button>
         </div>
 
+        <div className="modal-scroll-body">
         <div className="setup-columns">
           {/* LEFT: HOST OR JOIN CONNECTION */}
           <div className="setup-col">
@@ -153,7 +162,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
               <div className="option-label" style={{ marginBottom: 0 }}>
                 方式二：加入房間（iPad / 訪客・指揮紅黑海盜艦隊）
               </div>
-              <div className="control-row">
+              <div className="control-row" style={{ flexWrap: 'wrap' }}>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -162,23 +171,25 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
                   onChange={(e) => setJoinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
                   placeholder="輸入 4 碼房號"
                   style={{
-                    flex: 1,
+                    flex: '1 1 130px',
+                    minWidth: 0,
+                    width: '100%',
                     minHeight: 48,
-                    padding: '8px 14px',
+                    padding: '8px 12px',
                     borderRadius: 12,
                     border: '1px solid rgba(240, 201, 110, 0.45)',
                     background: 'rgba(0, 0, 0, 0.4)',
                     color: '#fef08a',
-                    fontSize: 20,
+                    fontSize: 18,
                     fontWeight: 800,
-                    letterSpacing: '0.16em',
+                    letterSpacing: '0.14em',
                     textAlign: 'center',
                   }}
                 />
                 <button
                   type="button"
                   className="nautical-btn active"
-                  style={{ minHeight: 48, padding: '0 18px' }}
+                  style={{ minHeight: 48, padding: '0 14px', flexShrink: 0 }}
                   disabled={joinInput.length < 4 || status === 'connecting'}
                   onClick={() => onJoinRoom(joinInput)}
                 >
@@ -196,17 +207,7 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
             </div>
 
             {errorMsg && (
-              <div
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 10,
-                  background: 'rgba(220, 38, 38, 0.2)',
-                  border: '1px solid rgba(248, 113, 113, 0.6)',
-                  color: '#fecaca',
-                  fontSize: 12,
-                  fontWeight: 700,
-                }}
-              >
+              <div className="field-error-msg" role="alert">
                 ⚠️ {errorMsg}
               </div>
             )}
@@ -280,11 +281,12 @@ export const OnlineLobbyModal: React.FC<OnlineLobbyModalProps> = ({
               </div>
             </div>
 
-            <div className="tips-box" style={{ marginTop: 2, padding: '8px 10px', fontSize: 11.5 }}>
-              <Tablet size={13} style={{ verticalAlign: '-2px' }} /> <strong>iPad 對戰步驟：</strong>
+            <div className="tips-box">
+              <Tablet size={14} style={{ verticalAlign: '-2px' }} /> <strong>iPad 對戰步驟：</strong>
               任一方先建立房間取得 4 碼房號，另一台 iPad 開啟同一網址並輸入房號（或直接點擊複製的邀請連結），連線後即採 WebRTC 點對點即時同步 3D 海戰！
             </div>
           </div>
+        </div>
         </div>
 
         {/* FOOTER */}

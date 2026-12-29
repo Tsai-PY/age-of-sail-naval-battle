@@ -339,7 +339,7 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
               <button
                 key={spd}
                 type="button"
-                className={`nautical-btn speed-btn ${campaign.timeScale === spd ? 'active' : ''}`}
+                className={`nautical-btn speed-btn ${spd === 4 ? 'desktop-ipad-only' : ''} ${campaign.timeScale === spd ? 'active' : ''}`}
                 onClick={() => onSetTimeScale(spd)}
                 aria-label={spd === 0 ? '暫停' : `${spd}倍速`}
               >
@@ -359,8 +359,8 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
 
           <button
             type="button"
-            className={`nautical-btn ${showHydroLayer ? 'active' : ''}`}
-            style={{ minHeight: 44, padding: '4px 10px', fontSize: 12 }}
+            className={`nautical-btn desktop-ipad-only ${showHydroLayer ? 'active' : ''}`}
+            style={{ minHeight: 48, padding: '4px 10px', fontSize: 14 }}
             onClick={() => setShowHydroLayer((v) => !v)}
             title="開關淺灘、暗礁與深水航道圖層（不影響水文判定）"
           >
@@ -369,21 +369,21 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
             </span>
           </button>
 
-          <button type="button" className="icon-btn" title="手動存檔" onClick={triggerSave}>
+          <button type="button" className="icon-btn desktop-ipad-only" title="手動存檔" onClick={triggerSave}>
             <Save size={18} />
           </button>
           {hasSave && (
-            <button type="button" className="icon-btn" title="讀取存檔" onClick={triggerLoad}>
+            <button type="button" className="icon-btn desktop-ipad-only" title="讀取存檔" onClick={triggerLoad}>
               <FolderOpen size={18} />
             </button>
           )}
           <button
             type="button"
             className="nautical-btn"
-            style={{ minHeight: 44, padding: '4px 10px', fontSize: 12 }}
+            style={{ minHeight: 48, padding: '4px 10px', fontSize: 14 }}
             onClick={() => setDrawerOpen((v) => !v)}
           >
-            {drawerOpen ? '收合面板' : '艦隊面板'}
+            {drawerOpen ? '收合' : '艦隊'}
           </button>
         </div>
       </header>
@@ -969,22 +969,22 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
                       <button
                         type="button"
                         className="nautical-btn"
-                        style={{ minHeight: 36, padding: '4px 8px', fontSize: 11 }}
+                        style={{ minHeight: 48, padding: '6px 10px', fontSize: 14 }}
                         onClick={() => onOrderReturnPort(selectedFleet.id)}
                       >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                          <Anchor size={12} /> 回港
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Anchor size={14} /> 回港
                         </span>
                       </button>
                       {selectedFleet.shipIds.length >= 2 && (
                         <button
                           type="button"
                           className="nautical-btn"
-                          style={{ minHeight: 36, padding: '4px 8px', fontSize: 11 }}
+                          style={{ minHeight: 48, padding: '6px 10px', fontSize: 14 }}
                           onClick={() => onSplitFleet(selectedFleet.id)}
                         >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                            <Scissors size={12} /> 分艦
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <Scissors size={14} /> 分艦
                           </span>
                         </button>
                       )}
@@ -992,11 +992,11 @@ export const StrategicMapView: React.FC<StrategicMapViewProps> = ({
                         <button
                           type="button"
                           className="nautical-btn active"
-                          style={{ minHeight: 36, padding: '4px 8px', fontSize: 11 }}
+                          style={{ minHeight: 48, padding: '6px 10px', fontSize: 14 }}
                           onClick={() => onMergeFleets(selectedFleet.id, mergeCandidate.id)}
                         >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                            <GitMerge size={12} /> 合併
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <GitMerge size={14} /> 合併
                           </span>
                         </button>
                       )}

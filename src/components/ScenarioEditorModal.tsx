@@ -135,16 +135,23 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
     scenario.fleets.some((f) => f.team === 'enemy' && f.ships.length > 0);
 
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="modal-card" style={{ maxWidth: 820 }} role="dialog" aria-modal="true" aria-label="戰役情境編輯器">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+        <div className="modal-header-row">
           <h2 className="modal-title" style={{ margin: 0, fontSize: 20 }}>
-            🗺️ 戰役情境編輯器（P1-6）
+            🗺️ 戰役情境編輯器
           </h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="關閉編輯器">
-            <X size={18} />
+            <X size={20} />
           </button>
         </div>
+
+        <div className="modal-scroll-body">
 
         {/* Scenario Metadata Row */}
         <div className="control-row" style={{ flexWrap: 'wrap', marginBottom: 10 }}>
@@ -210,7 +217,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
               key={t.id}
               type="button"
               className={`nautical-btn ${tool === t.id ? 'active' : ''}`}
-              style={{ minHeight: 38, padding: '4px 10px', fontSize: 12 }}
+              style={{ minHeight: 48, padding: '6px 10px', fontSize: 14 }}
               onClick={() => setTool(t.id)}
             >
               {t.label}
@@ -219,7 +226,7 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
           <button
             type="button"
             className="nautical-btn"
-            style={{ minHeight: 38, padding: '4px 10px', fontSize: 12 }}
+            style={{ minHeight: 48, padding: '6px 10px', fontSize: 14 }}
             onClick={() =>
               setScenario({
                 ...scenario,
@@ -312,22 +319,23 @@ export const ScenarioEditorModal: React.FC<ScenarioEditorModalProps> = ({
                 background: 'rgba(0,0,0,0.45)',
                 color: '#e2e8f0',
                 border: '1px solid rgba(255,255,255,0.2)',
-                fontSize: 12,
+                fontSize: 16,
                 fontFamily: 'monospace',
               }}
             />
             <button
               type="button"
               className="nautical-btn"
-              style={{ marginTop: 6, minHeight: 38 }}
+              style={{ marginTop: 8, minHeight: 48 }}
               onClick={handleImportJson}
             >
               套用此 JSON 情境
             </button>
           </div>
         )}
+        </div>
 
-        <div className="control-row" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+        <div className="setup-footer-row" style={{ flexWrap: 'wrap' }}>
           <button
             type="button"
             className="primary-cta"

@@ -24,6 +24,7 @@ import {
   Waves,
   Wifi,
   Wind,
+  X,
 } from 'lucide-react';
 import { NavalBattleEngine } from './game/engine';
 import {
@@ -974,7 +975,14 @@ export default function App() {
           hud?.phase === 'victory' ||
           hud?.phase === 'defeat' ||
           showSettings) && (
-        <div className="modal-backdrop">
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && showSettings && hud?.phase === 'playing') {
+              setShowSettings(false);
+            }
+          }}
+        >
           <div className="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-label="海戰指揮室">
             <div className="modal-header-row">
               <h1 className="modal-title" style={{ margin: 0, fontSize: 21 }}>
@@ -987,16 +995,27 @@ export default function App() {
                       ? '艦隊與海象設定'
                       : '風帆海戰模擬器'}
               </h1>
-              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              <span className="modal-header-sub">
                 {hud?.phase === 'victory'
                   ? `耗時 ${hud.elapsedSeconds} 秒｜發射 ${hud.playerShotsFired} 發｜命中率 ${accuracy}%`
                   : hud?.phase === 'defeat'
                     ? `命中率 ${accuracy}%｜調整艦種或戰術再戰！`
                     : '雙層即時戰略海圖＋3D 風力洋流海戰 · 登船甲板白刃戰 · 6 位歷史名將 AI'}
               </span>
+              {showSettings && hud?.phase === 'playing' && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="關閉設定視窗"
+                  onClick={() => setShowSettings(false)}
+                >
+                  <X size={20} />
+                </button>
+              )}
             </div>
 
-            <div className="setup-columns">
+            <div className="modal-scroll-body">
+              <div className="setup-columns">
               {/* LEFT COLUMN: Campaign Scenario, Admiral AI, Sea State, Difficulty */}
               <div className="setup-col">
                 <div className="option-group">
@@ -1146,17 +1165,18 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="tips-box" style={{ marginTop: 4, padding: '8px 10px', fontSize: 11.5 }}>
+                <div className="tips-box">
                   <strong style={{ color: '#f0c96e', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <Shield size={12} /> 航海與艦隊指揮要訣
+                    <Shield size={14} /> 航海與艦隊指揮要訣
                   </strong>
                   <div>• 粉紅扇形射界亮起即可齊射；靠近敵艦 36m 按 B 發動登船甲板戰（可佔領或炸沉）。</div>
                   <div>• 鍵盤：W/S 調帆 · A/D 操舵 · Q/E 齊射 · B 登船 · Tab 切換戰艦 · P 暫停 · C 視角。</div>
                 </div>
               </div>
             </div>
+            </div>
 
-            {/* HORIZONTAL ACTION FOOTER */}
+            {/* HORIZONTAL ACTION FOOTER (Sticky on all viewports) */}
             <div className="setup-footer-row">
               {appMode === 'campaign_battle' &&
               (hud?.phase === 'victory' || hud?.phase === 'defeat') ? (
@@ -1181,7 +1201,7 @@ export default function App() {
                   <button
                     type="button"
                     className="nautical-btn"
-                    style={{ minHeight: 50, padding: '0 18px' }}
+                    style={{ minHeight: 52, padding: '0 18px' }}
                     onClick={handleStart}
                   >
                     <RotateCcw size={17} />
@@ -1204,46 +1224,48 @@ export default function App() {
                     onClick={() => handleStartCampaign()}
                   >
                     <MapIcon size={19} />
-                    展開戰役模式（{BUILTIN_SCENARIOS[selectedScenarioIdx]?.name}）
+                    展開戰役（{BUILTIN_SCENARIOS[selectedScenarioIdx]?.shortName}）
                   </button>
-                  <button
-                    type="button"
-                    className="nautical-btn"
-                    style={{ flex: 1, minHeight: 52 }}
-                    onClick={handleStart}
-                  >
-                    <span>{hud?.phase === 'menu' ? '⚔️ 快速遭遇戰' : '⚔️ 再戰一局'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="nautical-btn active"
-                    style={{ minHeight: 52, padding: '0 14px', borderColor: 'rgba(56,189,248,0.7)' }}
-                    onClick={() => setShowOnlineLobby(true)}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <Wifi size={16} color="#38bdf8" /> 線上雙人對戰 (iPad)
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="nautical-btn"
-                    style={{ minHeight: 52, padding: '0 14px' }}
-                    onClick={() => setShowEditor(true)}
-                  >
-                    <span>🗺️ 情境編輯器</span>
-                  </button>
-                  {hasSave && (
+                  <div className="setup-footer-secondary">
                     <button
                       type="button"
                       className="nautical-btn"
-                      style={{ minHeight: 52, padding: '0 16px' }}
-                      onClick={handleLoadCampaign}
+                      style={{ flex: 1, minHeight: 52 }}
+                      onClick={handleStart}
+                    >
+                      <span>{hud?.phase === 'menu' ? '⚔️ 快速遭遇戰' : '⚔️ 再戰一局'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="nautical-btn active"
+                      style={{ minHeight: 52, padding: '0 14px', borderColor: 'rgba(56,189,248,0.7)' }}
+                      onClick={() => setShowOnlineLobby(true)}
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <FolderOpen size={15} /> 讀取存檔
+                        <Wifi size={16} color="#38bdf8" /> 線上雙人對戰
                       </span>
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      className="nautical-btn"
+                      style={{ minHeight: 52, padding: '0 14px' }}
+                      onClick={() => setShowEditor(true)}
+                    >
+                      <span>🗺️ 情境編輯器</span>
+                    </button>
+                    {hasSave && (
+                      <button
+                        type="button"
+                        className="nautical-btn"
+                        style={{ minHeight: 52, padding: '0 16px' }}
+                        onClick={handleLoadCampaign}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <FolderOpen size={15} /> 讀取存檔
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
             </div>
