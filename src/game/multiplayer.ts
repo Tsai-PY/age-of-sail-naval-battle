@@ -44,6 +44,35 @@ export interface NetVfxEvent {
   hitHull?: boolean;
 }
 
+export interface NetDeckUnit {
+  id: number;
+  side: 'host' | 'guest';
+  role: 'swordsman' | 'musketeer';
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  facing: number; // 1 = right/down, -1 = left/up
+  attackAnim: number;
+}
+
+export interface NetDeckTracer {
+  id: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  ttl: number;
+  isVolley?: boolean;
+}
+
+export interface NetDeckSlash {
+  id: number;
+  x: number;
+  y: number;
+  ttl: number;
+}
+
 export type NetPacket =
   | {
       kind: 'match_start';
@@ -74,6 +103,39 @@ export type NetPacket =
       ammo?: AmmoType;
       switchShipIndex?: number;
       switchShipNext?: boolean;
+      initiateBoarding?: boolean;
+    }
+  | {
+      kind: 'boarding_start';
+      hostShipUid: string;
+      guestShipUid: string;
+      winChancePct: number;
+    }
+  | {
+      kind: 'boarding_order';
+      stance?: 'charge' | 'hold';
+      volley?: boolean;
+    }
+  | {
+      kind: 'boarding_sync';
+      units: NetDeckUnit[];
+      tracers: NetDeckTracer[];
+      slashes: NetDeckSlash[];
+      hostStance: 'charge' | 'hold';
+      guestStance: 'charge' | 'hold';
+      hostVolleyCd: number;
+      guestVolleyCd: number;
+      speed2x: boolean;
+    }
+  | {
+      kind: 'boarding_result';
+      winnerSide: 'host' | 'guest';
+      hostRemCrew: number;
+      guestRemCrew: number;
+    }
+  | {
+      kind: 'boarding_choice';
+      choice: 'capture' | 'scuttle';
     }
   | {
       kind: 'rematch_request';

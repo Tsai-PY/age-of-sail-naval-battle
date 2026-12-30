@@ -231,6 +231,11 @@ export interface BoardingState {
   defenderHullPct: number;
   winChancePct: number;
   progress: number; // 0..1 during fighting
+  /** In PvP, 'host' controls the left (blue/gold) ship and 'guest' controls the right (crimson) ship */
+  mySide: 'host' | 'guest';
+  /** In PvP victory_choice, indicates which side won the boarding fight and gets Capture/Scuttle choice */
+  winnerSide?: 'host' | 'guest';
+  isOnlinePvp?: boolean;
 }
 
 export interface CombatEvent {

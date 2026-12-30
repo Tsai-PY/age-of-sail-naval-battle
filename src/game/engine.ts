@@ -75,9 +75,10 @@ interface ActiveBoarding {
   fxTimer: number;
   startAttackerCrew: number;
   startDefenderCrew: number;
+  winnerSide?: 'host' | 'guest';
 }
 
-const BOARDING_RANGE = 36;
+const BOARDING_RANGE = 40;
 
 const PLAYER_PALETTES: ShipColors[] = [
   {
@@ -538,6 +539,67 @@ export class NavalBattleEngine {
           }
         }
       }
+      if (packet.initiateBoarding && !this.activeBoarding && gShip && !gShip.sinking) {
+        let bestHost: { ship: VoxelShip; dist: number } | null = null;
+        for (const pShip of this.playerShips) {
+          if (pShip.sinking) continue;
+          const d = Math.hypot(pShip.x - gShip.x, pShip.z - gShip.z);
+          if (d <= BOARDING_RANGE + 8 && (!bestHost || d < bestHost.dist)) {
+            bestHost = { ship: pShip, dist: d };
+          }
+        }
+        if (bestHost) {
+          this.startBoardingPair(bestHost.ship, gShip, 'guest');
+        }
+      }
+      return;
+    }
+
+    if (packet.kind === 'boarding_start' && this.netRole === 'guest') {
+      const hostShip = this.allShips.find((s) => s.uid === packet.hostShipUid);
+      const guestShip = this.allShips.find((s) => s.uid === packet.guestShipUid);
+      if (hostShip && guestShip && !this.activeBoarding) {
+        this.activeBoarding = {
+          status: 'fighting',
+          attacker: hostShip,
+          defender: guestShip,
+          winChance: packet.winChancePct / 100,
+          willPlayerWin: false,
+          elapsed: 0,
+          duration: 3.4,
+          fxTimer: 0,
+          startAttackerCrew: hostShip.crew,
+          startDefenderCrew: guestShip.crew,
+        };
+        hostShip.sailLevel = 0;
+        guestShip.sailLevel = 0;
+        this.createGrapplingLines();
+        this.pushEvent(`雙艦接舷！${hostShip.name} 與 ${guestShip.name} 展開刀槍甲板戰！`, 'info');
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (packet.kind === 'boarding_result' && this.netRole === 'guest') {
+      const b = this.activeBoarding;
+      if (b) {
+        b.attacker.crew = Math.max(0, Math.round(packet.hostRemCrew));
+        b.defender.crew = Math.max(0, Math.round(packet.guestRemCrew));
+        b.status = 'victory_choice';
+        b.winnerSide = packet.winnerSide;
+        this.pushEvent(
+          packet.winnerSide === 'guest'
+            ? `接船近戰大捷！請選擇佔領或炸沉 ${b.attacker.name}！`
+            : `甲板戰失利！等待對手處置 ${b.defender.name}…`,
+          packet.winnerSide === 'guest' ? 'hit' : 'danger'
+        );
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (packet.kind === 'boarding_choice') {
+      this.executeBoardingChoice(packet.choice);
       return;
     }
 
@@ -980,11 +1042,13 @@ export class NavalBattleEngine {
 
   private getBoardingCandidate(): BoardingCandidate | null {
     if (this.phase !== 'playing' || this.activeBoarding) return null;
-    const ship = this.activePlayer;
+    const isGuest = this.netRole === 'guest';
+    const ship = isGuest ? this.activeGuestShip : this.activePlayer;
+    const targets = isGuest ? this.playerShips : this.enemyShips;
     if (!ship || ship.sinking) return null;
 
     let best: { target: VoxelShip; dist: number } | null = null;
-    for (const enemy of this.enemyShips) {
+    for (const enemy of targets) {
       if (enemy.sinking) continue;
       const dist = Math.hypot(enemy.x - ship.x, enemy.z - ship.z);
       if (dist <= BOARDING_RANGE && (!best || dist < best.dist)) {
@@ -1003,57 +1067,103 @@ export class NavalBattleEngine {
     };
   }
 
-  public initiateBoarding() {
-    if (this.phase !== 'playing' || this.activeBoarding) return;
-    const candidate = this.getBoardingCandidate();
-    if (!candidate) return;
-
-    const attacker = this.activePlayer;
-    const defender = this.enemyShips.find((s) => s.uid === candidate.targetUid && !s.sinking);
-    if (!attacker || !defender) return;
-
+  private startBoardingPair(
+    hostShip: VoxelShip,
+    guestShip: VoxelShip,
+    initiator: 'host' | 'guest' = 'host'
+  ) {
     this.audio.unlock();
-    const winChance = this.computeBoardingWinChance(attacker, defender);
+    const winChance = this.computeBoardingWinChance(hostShip, guestShip);
     const willPlayerWin = Math.random() < winChance;
 
     this.activeBoarding = {
       status: 'fighting',
-      attacker,
-      defender,
+      attacker: hostShip,
+      defender: guestShip,
       winChance,
       willPlayerWin,
       elapsed: 0,
       duration: 3.4,
       fxTimer: 0,
-      startAttackerCrew: attacker.crew,
-      startDefenderCrew: defender.crew,
+      startAttackerCrew: hostShip.crew,
+      startDefenderCrew: guestShip.crew,
     };
 
-    attacker.sailLevel = 0;
-    defender.sailLevel = 0;
+    hostShip.sailLevel = 0;
+    guestShip.sailLevel = 0;
 
     this.createGrapplingLines();
-    this.pushEvent(
-      `拋出登船鉤索！${attacker.name} 突擊隊登上 ${defender.name}（預估勝率 ${Math.round(winChance * 100)}%）！`,
-      'info'
-    );
+    if (this.netRole === 'host') {
+      this.onNetSend?.({
+        kind: 'boarding_start',
+        hostShipUid: hostShip.uid,
+        guestShipUid: guestShip.uid,
+        winChancePct: Math.round(winChance * 100),
+      });
+    }
+    const initiatorName = initiator === 'guest' ? guestShip.name : hostShip.name;
+    const targetName = initiator === 'guest' ? hostShip.name : guestShip.name;
+    this.pushEvent(`拋出登船鉤索！${initiatorName} 強行接舷 ${targetName}，展開刀槍甲板戰！`, 'info');
     this.emitHud();
   }
 
+  public initiateBoarding() {
+    if (this.phase !== 'playing' || this.activeBoarding) return;
+    const candidate = this.getBoardingCandidate();
+    if (!candidate) return;
+
+    if (this.netRole === 'guest') {
+      this.audio.unlock();
+      this.onNetSend?.({
+        kind: 'guest_input',
+        rudderTarget: 0,
+        initiateBoarding: true,
+      });
+      return;
+    }
+
+    const attacker = this.activePlayer;
+    const defender = this.enemyShips.find((s) => s.uid === candidate.targetUid && !s.sinking);
+    if (!attacker || !defender) return;
+
+    this.startBoardingPair(attacker, defender, 'host');
+  }
+
   /**
-   * P1-5: Called by the Interactive Boarding Deck Battle component when melee concludes
+   * P1-5 & Online PvP: Called by BoardingDeckModal when melee concludes
    */
-  public finishDeckBattle(playerWon: boolean, remainingAttackerCrew: number, remainingDefenderCrew: number) {
+  public finishDeckBattle(hostWon: boolean, remainingHostCrew: number, remainingGuestCrew: number) {
     const b = this.activeBoarding;
     if (!b || b.status !== 'fighting') return;
 
     const { attacker, defender } = b;
-    attacker.crew = Math.max(8, Math.round(remainingAttackerCrew));
-    defender.crew = Math.max(0, Math.round(remainingDefenderCrew));
+    attacker.crew = Math.max(hostWon ? 8 : 0, Math.round(remainingHostCrew));
+    defender.crew = Math.max(hostWon ? 0 : 8, Math.round(remainingGuestCrew));
 
-    if (playerWon) {
+    if (this.netRole === 'host') {
+      const winnerSide: 'host' | 'guest' = hostWon ? 'host' : 'guest';
+      b.status = 'victory_choice';
+      b.winnerSide = winnerSide;
+      this.onNetSend?.({
+        kind: 'boarding_result',
+        winnerSide,
+        hostRemCrew: attacker.crew,
+        guestRemCrew: defender.crew,
+      });
+      this.pushEvent(
+        hostWon
+          ? `接船近戰大捷！${defender.name} 投降，請選擇佔領或炸沉！`
+          : `甲板戰失利！等待對手處置 ${attacker.name}…`,
+        hostWon ? 'hit' : 'danger'
+      );
+      this.emitHud();
+      return;
+    }
+
+    if (hostWon) {
       defender.crew = 0;
       b.status = 'victory_choice';
+      b.winnerSide = 'host';
       this.pushEvent(`甲板白刃戰大捷！${defender.name} 投降，請選擇佔領或炸沉！`, 'hit');
       this.emitHud();
     } else {
@@ -1068,59 +1178,75 @@ export class NavalBattleEngine {
   public resolveBoardingChoice(choice: 'capture' | 'scuttle') {
     const b = this.activeBoarding;
     if (!b || b.status !== 'victory_choice') return;
+    if (this.netRole !== 'offline') {
+      this.onNetSend?.({ kind: 'boarding_choice', choice });
+    }
+    this.executeBoardingChoice(choice);
+  }
 
-    const { attacker, defender } = b;
+  private executeBoardingChoice(choice: 'capture' | 'scuttle') {
+    const b = this.activeBoarding;
+    if (!b || b.status !== 'victory_choice') return;
+
+    const winnerSide = b.winnerSide ?? 'host';
+    const winnerShip = winnerSide === 'host' ? b.attacker : b.defender;
+    const loserShip = winnerSide === 'host' ? b.defender : b.attacker;
     this.clearBoarding();
 
     if (choice === 'capture') {
-      // Remove from enemy fleet and add to player fleet!
-      this.enemyShips = this.enemyShips.filter((s) => s.uid !== defender.uid);
-      defender.convertToCapturedPlayerShip();
-      this.playerShips.push(defender);
-      this.capturedCount++;
+      if (winnerSide === 'host') {
+        this.enemyShips = this.enemyShips.filter((s) => s.uid !== loserShip.uid);
+        loserShip.convertToCapturedPlayerShip();
+        this.playerShips.push(loserShip);
+        this.capturedCount++;
+      } else {
+        this.playerShips = this.playerShips.filter((s) => s.uid !== loserShip.uid);
+        loserShip.team = 'enemy';
+        loserShip.hullHp = Math.max(loserShip.maxHullHp * 0.35, loserShip.hullHp);
+        loserShip.flooding = 0;
+        loserShip.crew = Math.max(20, Math.round(loserShip.maxCrew * 0.45));
+        this.enemyShips.push(loserShip);
+      }
 
-      // Gently separate ships so they don't clip
-      this.pushShipsApart(attacker, defender, 19);
+      this.pushShipsApart(winnerShip, loserShip, 19);
 
       const remainingEnemies = this.enemyShips.filter((s) => !s.sinking).length;
+      const remainingPlayers = this.playerShips.filter((s) => !s.sinking).length;
       if (remainingEnemies === 0) {
-        this.phase = 'victory';
-        this.pushEvent(`成功佔領 ${defender.name}！敵方艦隊已全數瓦解，贏得大捷！`, 'hit');
+        this.phase = this.netRole === 'guest' ? 'defeat' : 'victory';
+        this.pushEvent(`成功佔領 ${loserShip.name}！敵方艦隊已全數瓦解！`, 'hit');
+      } else if (remainingPlayers === 0) {
+        this.phase = this.netRole === 'guest' ? 'victory' : 'defeat';
+        this.pushEvent(`${loserShip.name} 遭對手佔領！`, 'danger');
       } else {
-        this.pushEvent(
-          `成功佔領 ${defender.name}！已編入我方艦隊（按 Tab 可切換指揮）！`,
-          'hit'
-        );
+        this.pushEvent(`成功佔領 ${loserShip.name}！已編入獲勝方艦隊！`, 'hit');
       }
     } else {
-      // Scuttle: ignite the powder magazine for a massive chained explosion!
-      this.pushShipsApart(attacker, defender, 24);
-      const fwdX = Math.sin(defender.heading);
-      const fwdZ = -Math.cos(defender.heading);
+      this.pushShipsApart(winnerShip, loserShip, 24);
+      const fwdX = Math.sin(loserShip.heading);
+      const fwdZ = -Math.cos(loserShip.heading);
 
-      // Trigger 4 huge explosions along the hull + massive wood splinters & voxel blocks
       for (let k = -1.5; k <= 1.5; k += 1.0) {
         const blastPos = new THREE.Vector3(
-          defender.x + fwdX * k * 4.5,
-          defender.smoothY + 2.4 + Math.random() * 1.4,
-          defender.z + fwdZ * k * 4.5
+          loserShip.x + fwdX * k * 4.5,
+          loserShip.smoothY + 2.4 + Math.random() * 1.4,
+          loserShip.z + fwdZ * k * 4.5
         );
-        // Prime recentHits so every blast renders at maximum dramatic explosion scale!
-        this.recentHits.set(defender.uid, [
+        this.recentHits.set(loserShip.uid, [
           this.simTime,
           this.simTime,
           this.simTime,
           this.simTime,
         ]);
-        this.spawnImpactExplosion(blastPos, new THREE.Vector3(0, -1, 0), defender, true);
-        const broken = defender.applyBlockDamage(blastPos, 4);
+        this.spawnImpactExplosion(blastPos, new THREE.Vector3(0, -1, 0), loserShip, true);
+        const broken = loserShip.applyBlockDamage(blastPos, 4);
         this.spawnWoodDebris(broken);
       }
 
-      defender.crew = 0;
-      defender.flooding = 100;
-      defender.hullHp = 0;
-      this.pushEvent(`引爆彈藥庫！${defender.name} 在烈焰爆炸中沉沒！`, 'hit');
+      loserShip.crew = 0;
+      loserShip.flooding = 100;
+      loserShip.hullHp = 0;
+      this.pushEvent(`引爆彈藥庫！${loserShip.name} 在烈焰爆炸中沉沒！`, 'hit');
     }
 
     this.emitHud();
@@ -2543,6 +2669,9 @@ export class NavalBattleEngine {
           ),
           winChancePct: Math.round(this.activeBoarding.winChance * 100),
           progress: Math.min(1, this.activeBoarding.elapsed / this.activeBoarding.duration),
+          mySide: this.netRole === 'guest' ? 'guest' : 'host',
+          winnerSide: this.activeBoarding.winnerSide,
+          isOnlinePvp: this.netRole !== 'offline',
         }
       : null;
 
@@ -2559,7 +2688,7 @@ export class NavalBattleEngine {
       player: active.getTelemetry(),
       playerShips: myShips.map((s) => s.getTelemetry()),
       enemyShips: oppShips.map((s) => s.getTelemetry()),
-      boardingCandidate: this.netRole === 'offline' ? this.getBoardingCandidate() : null,
+      boardingCandidate: this.getBoardingCandidate(),
       boarding: boardingState,
       capturedCount: this.capturedCount,
       tacticalTimeScale: this.tacticalTimeScale,

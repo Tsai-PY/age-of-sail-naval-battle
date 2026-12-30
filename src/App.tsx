@@ -199,6 +199,15 @@ export default function App() {
   const [netRoomCode, setNetRoomCode] = useState('');
   const [netError, setNetError] = useState('');
   const [initialJoinCode, setInitialJoinCode] = useState<string | undefined>(undefined);
+  const [boardingSyncPacket, setBoardingSyncPacket] = useState<
+    Extract<NetPacket, { kind: 'boarding_sync' }> | null
+  >(null);
+  const [boardingOrderPacket, setBoardingOrderPacket] = useState<{
+    seq: number;
+    stance?: 'charge' | 'hold';
+    volley?: boolean;
+  } | null>(null);
+  const boardingOrderSeqRef = useRef(1);
   const netRef = useRef<OnlineMultiplayerManager | null>(null);
   const lastOnlineConfigRef = useRef<NetMatchConfig | null>(null);
   const [muted, setMuted] = useState(false);
@@ -264,6 +273,22 @@ export default function App() {
             (out) => mgr.send(out)
           );
           return;
+        }
+        if (packet.kind === 'boarding_sync') {
+          setBoardingSyncPacket(packet);
+          return;
+        }
+        if (packet.kind === 'boarding_order') {
+          setBoardingOrderPacket({
+            seq: boardingOrderSeqRef.current++,
+            stance: packet.stance,
+            volley: packet.volley,
+          });
+          return;
+        }
+        if (packet.kind === 'boarding_start') {
+          setBoardingSyncPacket(null);
+          setBoardingOrderPacket(null);
         }
         if (packet.kind === 'rematch_request' && mgr.role === 'host' && lastOnlineConfigRef.current) {
           engineRef.current?.startOnlineHostBattle(lastOnlineConfigRef.current, (out) => mgr.send(out));
@@ -885,12 +910,16 @@ export default function App() {
         </div>
       )}
 
-      {/* P1-5 INTERACTIVE BOARDING DECK BATTLE MODAL */}
+      {/* P1-5 & ONLINE PVP INTERACTIVE BOARDING DECK BATTLE MODAL */}
       {hud?.boarding && hud.boarding.status === 'fighting' && (
         <BoardingDeckModal
           boarding={hud.boarding}
-          onComplete={(won, remA, remD) =>
-            engineRef.current?.finishDeckBattle(won, remA, remD)
+          netRole={hud.netRole}
+          remoteSync={boardingSyncPacket}
+          remoteOrder={boardingOrderPacket}
+          onSendNetPacket={(pkt) => netRef.current?.send(pkt)}
+          onComplete={(hostWon, remHost, remGuest) =>
+            engineRef.current?.finishDeckBattle(hostWon, remHost, remGuest)
           }
         />
       )}
@@ -929,44 +958,64 @@ export default function App() {
       )}
 
       {/* BOARDING VICTORY CHOICE MODAL (CAPTURE OR SCUTTLE) */}
-      {hud?.boarding && hud.boarding.status === 'victory_choice' && (
-        <div className="modal-backdrop">
-          <div className="modal-card" role="dialog" aria-modal="true" aria-label="登船勝利處置">
-            <h1 className="modal-title">
-              <Swords size={26} />
-              登船作戰大捷！敵艦投降
-            </h1>
-            <p className="modal-subtitle">
-              我方突擊隊已徹底控制 <strong style={{ color: '#fca5a5' }}>{hud.boarding.defenderName}</strong>（
-              {hud.boarding.defenderClassLabel}，船體完整度 {hud.boarding.defenderHullPct}%）。請決定如何處置這艘戰利品戰艦：
-            </p>
-            <div className="choice-grid-2">
-              <button
-                type="button"
-                className="choice-btn-capture"
-                onClick={() => engineRef.current?.resolveBoardingChoice('capture')}
-              >
-                <Flag size={24} />
-                <span style={{ fontSize: 16 }}>佔領戰船</span>
-                <span className="sub-hint" style={{ color: '#bae6fd' }}>
-                  緊急修補並編入我方艦隊（可切換指揮）
-                </span>
-              </button>
-              <button
-                type="button"
-                className="choice-btn-scuttle"
-                onClick={() => engineRef.current?.resolveBoardingChoice('scuttle')}
-              >
-                <Bomb size={24} />
-                <span style={{ fontSize: 16 }}>炸沉敵艦</span>
-                <span className="sub-hint" style={{ color: '#fecaca' }}>
-                  點燃彈藥庫引發連鎖大爆炸沉沒
-                </span>
-              </button>
+      {hud?.boarding && hud.boarding.status === 'victory_choice' && (() => {
+        const b = hud.boarding;
+        const winnerSide = b.winnerSide ?? 'host';
+        const iWon = b.mySide === winnerSide;
+        const defeatedShipName = winnerSide === 'host' ? b.defenderName : b.attackerName;
+        const defeatedClassLabel = winnerSide === 'host' ? b.defenderClassLabel : b.attackerClassLabel;
+        const defeatedHullPct = winnerSide === 'host' ? b.defenderHullPct : b.attackerHullPct;
+        return (
+          <div className="modal-backdrop">
+            <div className="modal-card" role="dialog" aria-modal="true" aria-label="接船近戰結算">
+              <h1 className="modal-title">
+                <Swords size={26} />
+                {iWon ? '接船近戰大捷！敵艦投降' : '甲板戰失守 — 等待對手處置'}
+              </h1>
+              <p className="modal-subtitle">
+                {iWon ? (
+                  <>
+                    我方刀兵與槍兵已徹底控制{' '}
+                    <strong style={{ color: '#fca5a5' }}>{defeatedShipName}</strong>（
+                    {defeatedClassLabel}，船體完整度 {defeatedHullPct}%）。請決定如何處置這艘戰利品戰艦：
+                  </>
+                ) : (
+                  <>
+                    對手突擊隊已控制 <strong style={{ color: '#fca5a5' }}>{defeatedShipName}</strong>
+                    ，正等待對方選擇「佔領戰船」或「炸沉敵艦」…
+                  </>
+                )}
+              </p>
+              {iWon && (
+                <div className="choice-grid-2">
+                  <button
+                    type="button"
+                    className="choice-btn-capture"
+                    onClick={() => engineRef.current?.resolveBoardingChoice('capture')}
+                  >
+                    <Flag size={24} />
+                    <span style={{ fontSize: 16 }}>佔領戰船</span>
+                    <span className="sub-hint" style={{ color: '#bae6fd' }}>
+                      緊急修補並編入我方艦隊（可切換指揮）
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="choice-btn-scuttle"
+                    onClick={() => engineRef.current?.resolveBoardingChoice('scuttle')}
+                  >
+                    <Bomb size={24} />
+                    <span style={{ fontSize: 16 }}>炸沉敵艦</span>
+                    <span className="sub-hint" style={{ color: '#fecaca' }}>
+                      點燃彈藥庫引發連鎖大爆炸沉沒
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* START / VICTORY / DEFEAT / SETTINGS MODAL (Horizontal Landscape Layout) */}
       {appMode !== 'campaign_map' &&

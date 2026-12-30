@@ -1389,3 +1389,162 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== ISOMETRIC TWO-SHIP BOARDING ARENA (Laptop / iPad / Mobile) ===== */
+.boarding-arena-modal {
+  padding: 14px 18px !important;
+}
+
+.boarding-top-hud {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.captain-hud-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(5, 22, 38, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  min-width: 0;
+}
+
+.captain-hud-mine {
+  border-color: rgba(240, 201, 110, 0.72);
+  box-shadow: 0 0 16px rgba(240, 201, 110, 0.18);
+}
+
+.captain-avatar {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.captain-bars {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.captain-name-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.troop-count-badge {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(240, 201, 110, 0.18);
+  color: #fde047;
+  flex-shrink: 0;
+}
+
+.captain-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.captain-bar-crew {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+  transition: width 120ms ease-out;
+}
+
+.captain-bar-hull {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d97706, #facc15);
+}
+
+.captain-meta-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.boarding-vs-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  text-align: center;
+}
+
+.boarding-vs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 15px;
+  font-weight: 900;
+  color: var(--gold);
+}
+
+.boarding-vs-score {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.boarding-vs-hint {
+  font-size: 11px;
+  color: #fde047;
+  font-weight: 700;
+}
+
+.boarding-arena-svg {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 920 / 460;
+  border-radius: 16px;
+  border: 2px solid rgba(240, 201, 110, 0.52);
+  display: block;
+  box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 640px) {
+  .boarding-top-hud {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .boarding-vs-center,
+  .captain-avatar {
+    display: none;
+  }
+  .boarding-cmd-bar {
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+  }
+  .boarding-cmd-bar .nautical-btn {
+    flex: 1 1 45% !important;
+    min-height: 48px !important;
+  }
+}
